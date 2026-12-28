@@ -23,6 +23,8 @@ const I18N = {
     camUnsupported: "المتصفح لا يدعم الكاميرا المباشرة، استخدم زر رفع صورة QR.",
     camError: "تعذّر تشغيل الكاميرا: ",
     imgNoQr: "ما لقيت كود QR واضح في الصورة، قرّب الصورة أكثر وجرب.",
+    imgReadErr: "خطأ أثناء قراءة الصورة: ",
+    imgOpenErr: "تعذّر فتح الصورة المختارة، جرّب صورة ثانية.",
     checking: "جاري التحقق من الفاتورة...",
     rejectDefault: "تعذّر قبول الفاتورة.",
     stampOk: "تم التحقق من الفاتورة وإضافة الختم."
@@ -43,6 +45,8 @@ const I18N = {
     camUnsupported: "Browser does not support live camera, use Upload QR image.",
     camError: "Could not start camera: ",
     imgNoQr: "No clear QR code found in the image. Zoom in and try again.",
+    imgReadErr: "Error reading image: ",
+    imgOpenErr: "Could not open selected image, try another one.",
     checking: "Verifying invoice...",
     rejectDefault: "Invoice could not be verified.",
     stampOk: "Invoice verified and stamp added."
@@ -168,11 +172,21 @@ async function sendQrToSupabase(qrText) {
 
 function decodeWithJsQR(source, width, height) {
   if (typeof jsQR !== "function" || !width || !height) return null;
-  canvas.width = width;
-  canvas.height = height;
-  ctx.drawImage(source, 0, 0, width, height);
-  const imageData = ctx.getImageData(0, 0, width, height);
-  const code = jsQR(imageData.data, width, height, { inversionAttempts: "attemptBoth" });
+
+  const maxDim = 1200;
+  let w = width;
+  let h = height;
+  if (Math.max(w, h) > maxDim) {
+    const scale = maxDim / Math.max(w, h);
+    w = Math.round(w * scale);
+    h = Math.round(h * scale);
+  }
+
+  canvas.width = w;
+  canvas.height = h;
+  ctx.drawImage(source, 0, 0, w, h);
+  const imageData = ctx.getImageData(0, 0, w, h);
+  const code = jsQR(imageData.data, w, h, { inversionAttempts: "attemptBoth" });
   return code?.data?.trim() || null;
 }
 
@@ -182,8 +196,10 @@ async function scanLoop() {
     if (videoEl.readyState >= 2) {
       let raw = null;
       if (detector) {
-        const codes = await detector.detect(videoEl);
-        raw = codes[0]?.rawValue?.trim() || null;
+        try {
+          const codes = await detector.detect(videoEl);
+          raw = codes[0]?.rawValue?.trim() || null;
+        } catch {}
       }
       if (!raw) {
         raw = decodeWithJsQR(videoEl, videoEl.videoWidth, videoEl.videoHeight);
@@ -235,16 +251,38 @@ qrFileEl.addEventListener("change", async (e) => {
   if (!file) return;
   const t = I18N[currentLang];
   stopCamera();
+  setMsg(t.checking, "ok");
+
   const img = new Image();
   img.onload = async () => {
-    const raw = decodeWithJsQR(img, img.width, img.height);
+    try {
+      let raw = null;
+      if (detector) {
+        try {
+          const codes = await detector.detect(img);
+          raw = codes[0]?.rawValue?.trim() || null;
+        } catch {}
+      }
+      if (!raw) {
+        raw = decodeWithJsQR(img, img.naturalWidth || img.width, img.naturalHeight || img.height);
+      }
+      URL.revokeObjectURL(img.src);
+      qrFileEl.value = "";
+      if (!raw) {
+        setMsg(t.imgNoQr, "err");
+        return;
+      }
+      await sendQrToSupabase(raw);
+    } catch (err) {
+      URL.revokeObjectURL(img.src);
+      qrFileEl.value = "";
+      setMsg(t.imgReadErr + err.message, "err");
+    }
+  };
+  img.onerror = () => {
     URL.revokeObjectURL(img.src);
     qrFileEl.value = "";
-    if (!raw) {
-      setMsg(t.imgNoQr, "err");
-      return;
-    }
-    await sendQrToSupabase(raw);
+    setMsg(t.imgOpenErr, "err");
   };
   img.src = URL.createObjectURL(file);
 });
