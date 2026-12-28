@@ -22,7 +22,7 @@ const I18N = {
     note: "البطاقة بتروح عليك إذا ما طلبت خلال 7 أيام.",
     camUnsupported: "المتصفح لا يدعم الكاميرا المباشرة، استخدم زر رفع صورة QR.",
     camError: "تعذّر تشغيل الكاميرا: ",
-    imgNoQr: "ما لقيت كود QR واضح في الصورة، قرّب الصورة أكثر وجرب.",
+    imgNoQr: "ما لقيت كود QR واضح في الصورة، قصّ المربع فقط وجرب.",
     imgReadErr: "خطأ أثناء قراءة الصورة: ",
     imgOpenErr: "تعذّر فتح الصورة المختارة، جرّب صورة ثانية.",
     checking: "جاري التحقق من الفاتورة...",
@@ -44,7 +44,7 @@ const I18N = {
     note: "Your card resets if you don't order within 7 days.",
     camUnsupported: "Browser does not support live camera, use Upload QR image.",
     camError: "Could not start camera: ",
-    imgNoQr: "No clear QR code found in the image. Zoom in and try again.",
+    imgNoQr: "No clear QR code found. Crop closely to the QR box and retry.",
     imgReadErr: "Error reading image: ",
     imgOpenErr: "Could not open selected image, try another one.",
     checking: "Verifying invoice...",
@@ -69,6 +69,7 @@ const stopBtn = document.getElementById("stopBtn");
 
 const canvas = document.createElement("canvas");
 const ctx = canvas.getContext("2d", { willReadFrequently: true });
+const zxingReader = window.ZXing?.BrowserQRCodeReader ? new window.ZXing.BrowserQRCodeReader() : null;
 
 let stream = null, rafId = null, detector = null, locking = false;
 let currentStamps = 0;
@@ -172,22 +173,43 @@ async function sendQrToSupabase(qrText) {
 
 function decodeWithJsQR(source, width, height) {
   if (typeof jsQR !== "function" || !width || !height) return null;
-
-  const maxDim = 1200;
-  let w = width;
-  let h = height;
-  if (Math.max(w, h) > maxDim) {
-    const scale = maxDim / Math.max(w, h);
-    w = Math.round(w * scale);
-    h = Math.round(h * scale);
+  const sizes = [1400, 900];
+  for (const maxDim of sizes) {
+    let w = width, h = height;
+    if (Math.max(w, h) > maxDim) {
+      const scale = maxDim / Math.max(w, h);
+      w = Math.round(w * scale);
+      h = Math.round(h * scale);
+    }
+    canvas.width = w;
+    canvas.height = h;
+    ctx.drawImage(source, 0, 0, w, h);
+    const imageData = ctx.getImageData(0, 0, w, h);
+    const code = jsQR(imageData.data, w, h, { inversionAttempts: "attemptBoth" });
+    if (code?.data?.trim()) return code.data.trim();
   }
+  return null;
+}
 
-  canvas.width = w;
-  canvas.height = h;
-  ctx.drawImage(source, 0, 0, w, h);
-  const imageData = ctx.getImageData(0, 0, w, h);
-  const code = jsQR(imageData.data, w, h, { inversionAttempts: "attemptBoth" });
-  return code?.data?.trim() || null;
+async function decodeImageElement(img) {
+  if (detector) {
+    try {
+      const codes = await detector.detect(img);
+      const raw = codes[0]?.rawValue?.trim();
+      if (raw) return raw;
+    } catch {}
+  }
+  const jsqrRaw = decodeWithJsQR(img, img.naturalWidth || img.width, img.naturalHeight || img.height);
+  if (jsqrRaw) return jsqrRaw;
+
+  if (zxingReader) {
+    try {
+      const result = await zxingReader.decodeFromImageElement(img);
+      const raw = result?.getText?.()?.trim();
+      if (raw) return raw;
+    } catch {}
+  }
+  return null;
 }
 
 async function scanLoop() {
@@ -256,16 +278,7 @@ qrFileEl.addEventListener("change", async (e) => {
   const img = new Image();
   img.onload = async () => {
     try {
-      let raw = null;
-      if (detector) {
-        try {
-          const codes = await detector.detect(img);
-          raw = codes[0]?.rawValue?.trim() || null;
-        } catch {}
-      }
-      if (!raw) {
-        raw = decodeWithJsQR(img, img.naturalWidth || img.width, img.naturalHeight || img.height);
-      }
+      const raw = await decodeImageElement(img);
       URL.revokeObjectURL(img.src);
       qrFileEl.value = "";
       if (!raw) {
