@@ -22,7 +22,7 @@ const I18N = {
     note: "البطاقة بتروح عليك إذا ما طلبت خلال 7 أيام.",
     camUnsupported: "المتصفح لا يدعم الكاميرا المباشرة، استخدم زر رفع صورة QR.",
     camError: "تعذّر تشغيل الكاميرا: ",
-    imgNoQr: "ما لقيت كود QR واضح في الصورة، قصّ المربع فقط وجرب.",
+    imgNoQr: "ما قدر يقرأ الكود من الصورة. جرّب تصوير المربع مستقيم بدون انحناء أو قصّه.",
     imgReadErr: "خطأ أثناء قراءة الصورة: ",
     imgOpenErr: "تعذّر فتح الصورة المختارة، جرّب صورة ثانية.",
     checking: "جاري التحقق من الفاتورة...",
@@ -44,7 +44,7 @@ const I18N = {
     note: "Your card resets if you don't order within 7 days.",
     camUnsupported: "Browser does not support live camera, use Upload QR image.",
     camError: "Could not start camera: ",
-    imgNoQr: "No clear QR code found. Crop closely to the QR box and retry.",
+    imgNoQr: "Could not decode the QR from the image. Crop flat without curve and retry.",
     imgReadErr: "Error reading image: ",
     imgOpenErr: "Could not open selected image, try another one.",
     checking: "Verifying invoice...",
@@ -69,9 +69,11 @@ const stopBtn = document.getElementById("stopBtn");
 
 const canvas = document.createElement("canvas");
 const ctx = canvas.getContext("2d", { willReadFrequently: true });
-const zxingReader = window.ZXing?.BrowserQRCodeReader ? new window.ZXing.BrowserQRCodeReader() : null;
+const zxingReader = window.ZXing?.BrowserMultiFormatReader
+  ? new window.ZXing.BrowserMultiFormatReader()
+  : (window.ZXing?.BrowserQRCodeReader ? new window.ZXing.BrowserQRCodeReader() : null);
 
-let stream = null, rafId = null, detector = null, locking = false;
+let stream = null, rafId = null, detector = null, locking = false, zxingBusy = false;
 let currentStamps = 0;
 let currentLang = "ar";
 
@@ -143,6 +145,7 @@ function stopCamera() {
   stream = null;
   videoEl.style.display = "none";
   locking = false;
+  zxingBusy = false;
 }
 
 async function sendQrToSupabase(qrText) {
@@ -171,27 +174,41 @@ async function sendQrToSupabase(qrText) {
   }
 }
 
-function decodeWithJsQR(source, width, height) {
-  if (typeof jsQR !== "function" || !width || !height) return null;
-  const sizes = [1400, 900];
-  for (const maxDim of sizes) {
-    let w = width, h = height;
-    if (Math.max(w, h) > maxDim) {
-      const scale = maxDim / Math.max(w, h);
-      w = Math.round(w * scale);
-      h = Math.round(h * scale);
-    }
-    canvas.width = w;
-    canvas.height = h;
-    ctx.drawImage(source, 0, 0, w, h);
-    const imageData = ctx.getImageData(0, 0, w, h);
-    const code = jsQR(imageData.data, w, h, { inversionAttempts: "attemptBoth" });
-    if (code?.data?.trim()) return code.data.trim();
+function drawScaledToCanvas(source, sx, sy, sw, sh, maxDim) {
+  let w = sw, h = sh;
+  if (Math.max(w, h) > maxDim) {
+    const scale = maxDim / Math.max(w, h);
+    w = Math.round(w * scale);
+    h = Math.round(h * scale);
   }
-  return null;
+  canvas.width = w;
+  canvas.height = h;
+  ctx.drawImage(source, sx, sy, sw, sh, 0, 0, w, h);
+  return { w, h };
+}
+
+function decodeJsQRFromCurrentCanvas() {
+  if (typeof jsQR !== "function") return null;
+  const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const code = jsQR(imageData.data, canvas.width, canvas.height, { inversionAttempts: "attemptBoth" });
+  return code?.data?.trim() || null;
+}
+
+async function decodeZxingFromCanvas() {
+  if (!zxingReader || !zxingReader.decodeFromCanvas) return null;
+  try {
+    const res = await zxingReader.decodeFromCanvas(canvas);
+    return res?.getText?.()?.trim() || null;
+  } catch {
+    return null;
+  }
 }
 
 async function decodeImageElement(img) {
+  const nw = img.naturalWidth || img.width;
+  const nh = img.naturalHeight || img.height;
+  if (!nw || !nh) return null;
+
   if (detector) {
     try {
       const codes = await detector.detect(img);
@@ -199,16 +216,31 @@ async function decodeImageElement(img) {
       if (raw) return raw;
     } catch {}
   }
-  const jsqrRaw = decodeWithJsQR(img, img.naturalWidth || img.width, img.naturalHeight || img.height);
-  if (jsqrRaw) return jsqrRaw;
 
-  if (zxingReader) {
+  const crops = [
+    [0, 0, nw, nh],
+    [nw * 0.1, nh * 0.1, nw * 0.8, nh * 0.8],
+    [nw * 0.2, nh * 0.2, nw * 0.6, nh * 0.6]
+  ];
+
+  for (const [sx, sy, sw, sh] of crops) {
+    for (const dim of [1800, 1200, 900]) {
+      drawScaledToCanvas(img, sx, sy, sw, sh, dim);
+      const jsRaw = decodeJsQRFromCurrentCanvas();
+      if (jsRaw) return jsRaw;
+      const zxRaw = await decodeZxingFromCanvas();
+      if (zxRaw) return zxRaw;
+    }
+  }
+
+  if (zxingReader?.decodeFromImageElement) {
     try {
-      const result = await zxingReader.decodeFromImageElement(img);
-      const raw = result?.getText?.()?.trim();
+      const res = await zxingReader.decodeFromImageElement(img);
+      const raw = res?.getText?.()?.trim();
       if (raw) return raw;
     } catch {}
   }
+
   return null;
 }
 
@@ -224,7 +256,13 @@ async function scanLoop() {
         } catch {}
       }
       if (!raw) {
-        raw = decodeWithJsQR(videoEl, videoEl.videoWidth, videoEl.videoHeight);
+        drawScaledToCanvas(videoEl, 0, 0, videoEl.videoWidth, videoEl.videoHeight, 1024);
+        raw = decodeJsQRFromCurrentCanvas();
+      }
+      if (!raw && !zxingBusy) {
+        zxingBusy = true;
+        raw = await decodeZxingFromCanvas();
+        zxingBusy = false;
       }
       if (raw) {
         locking = true;
@@ -233,7 +271,9 @@ async function scanLoop() {
         return;
       }
     }
-  } catch {}
+  } catch {
+    zxingBusy = false;
+  }
   rafId = requestAnimationFrame(scanLoop);
 }
 
@@ -254,7 +294,11 @@ scanBtn.addEventListener("click", async () => {
   }
   try {
     stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: "environment" } },
+      video: {
+        facingMode: { ideal: "environment" },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 }
+      },
       audio: false
     });
     videoEl.srcObject = stream;
