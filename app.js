@@ -17,10 +17,13 @@ const I18N = {
     status: (c) => `طلباتك الحالية: ${c} من 4`,
     reward: "الهدية: مفاجأة بعد 4 طلبات مؤهلة",
     scan: "امسح QR الفاتورة بالكاميرا",
+    upload: "رفع صورة QR",
     stop: "إيقاف الكاميرا",
     note: "البطاقة بتروح عليك إذا ما طلبت خلال 7 أيام.",
-    camUnsupported: "المتصفح لا يدعم الكاميرا أو قراءة QR مباشرة.",
+    camUnsupported: "المتصفح لا يدعم الكاميرا المباشرة، استخدم زر رفع صورة QR.",
     camError: "تعذّر تشغيل الكاميرا: ",
+    imgNoQr: "ما لقيت كود QR واضح في الصورة، قرّب الصورة أكثر وجرب.",
+    checking: "جاري التحقق من الفاتورة...",
     rejectDefault: "تعذّر قبول الفاتورة.",
     stampOk: "تم التحقق من الفاتورة وإضافة الختم."
   },
@@ -34,10 +37,13 @@ const I18N = {
     status: (c) => `Current orders: ${c} of 4`,
     reward: "Reward: Surprise after 4 qualifying orders",
     scan: "Scan invoice QR with camera",
+    upload: "Upload QR image",
     stop: "Stop camera",
     note: "Your card resets if you don't order within 7 days.",
-    camUnsupported: "Browser does not support live camera or QR detection.",
+    camUnsupported: "Browser does not support live camera, use Upload QR image.",
     camError: "Could not start camera: ",
+    imgNoQr: "No clear QR code found in the image. Zoom in and try again.",
+    checking: "Verifying invoice...",
     rejectDefault: "Invoice could not be verified.",
     stampOk: "Invoice verified and stamp added."
   }
@@ -53,7 +59,12 @@ const langBtn = document.getElementById("langBtn");
 const videoEl = document.getElementById("camVideo");
 const msgEl = document.getElementById("msg");
 const scanBtn = document.getElementById("scanBtn");
+const uploadBtn = document.getElementById("uploadBtn");
+const qrFileEl = document.getElementById("qrFile");
 const stopBtn = document.getElementById("stopBtn");
+
+const canvas = document.createElement("canvas");
+const ctx = canvas.getContext("2d", { willReadFrequently: true });
 
 let stream = null, rafId = null, detector = null, locking = false;
 let currentStamps = 0;
@@ -90,6 +101,7 @@ function applyLang(lang) {
   titleEl.textContent = t.title;
   rewardEl.textContent = t.reward;
   scanBtn.textContent = t.scan;
+  uploadBtn.textContent = t.upload;
   stopBtn.textContent = t.stop;
   noteEl.textContent = t.note;
   setCookie(LANG_COOKIE, currentLang, COOKIE_DAYS);
@@ -130,31 +142,52 @@ function stopCamera() {
 
 async function sendQrToSupabase(qrText) {
   const t = I18N[currentLang];
-  const res = await fetch(VERIFY_ENDPOINT, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "apikey": SUPABASE_ANON_KEY,
-      "Authorization": `Bearer ${SUPABASE_ANON_KEY}`
-    },
-    body: JSON.stringify({ card_id: getCardId(), qr_text: qrText })
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || !data.ok) {
-    setMsg(data.reason || t.rejectDefault, "err");
-    return;
+  setMsg(t.checking, "ok");
+  try {
+    const res = await fetch(VERIFY_ENDPOINT, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "apikey": SUPABASE_ANON_KEY,
+        "Authorization": `Bearer ${SUPABASE_ANON_KEY}`
+      },
+      body: JSON.stringify({ card_id: getCardId(), qr_text: qrText })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      setMsg(data.reason || t.rejectDefault, "err");
+      return;
+    }
+    setCookie(STAMPS_COOKIE, String(data.stamps ?? 0), COOKIE_DAYS);
+    render(data.stamps);
+    setMsg(data.message || t.stampOk, "ok");
+  } catch (e) {
+    setMsg(t.rejectDefault + " (" + e.message + ")", "err");
   }
-  setCookie(STAMPS_COOKIE, String(data.stamps ?? 0), COOKIE_DAYS);
-  render(data.stamps);
-  setMsg(data.message || t.stampOk, "ok");
+}
+
+function decodeWithJsQR(source, width, height) {
+  if (typeof jsQR !== "function" || !width || !height) return null;
+  canvas.width = width;
+  canvas.height = height;
+  ctx.drawImage(source, 0, 0, width, height);
+  const imageData = ctx.getImageData(0, 0, width, height);
+  const code = jsQR(imageData.data, width, height, { inversionAttempts: "attemptBoth" });
+  return code?.data?.trim() || null;
 }
 
 async function scanLoop() {
   if (!stream || locking) return;
   try {
-    if (detector && videoEl.readyState >= 2) {
-      const codes = await detector.detect(videoEl);
-      const raw = codes[0]?.rawValue?.trim();
+    if (videoEl.readyState >= 2) {
+      let raw = null;
+      if (detector) {
+        const codes = await detector.detect(videoEl);
+        raw = codes[0]?.rawValue?.trim() || null;
+      }
+      if (!raw) {
+        raw = decodeWithJsQR(videoEl, videoEl.videoWidth, videoEl.videoHeight);
+      }
       if (raw) {
         locking = true;
         stopCamera();
@@ -174,13 +207,18 @@ scanBtn.addEventListener("click", async () => {
   const t = I18N[currentLang];
   msgEl.style.display = "none";
   stopCamera();
-  if (!navigator.mediaDevices?.getUserMedia || !("BarcodeDetector" in window)) {
+  if (!navigator.mediaDevices?.getUserMedia) {
     setMsg(t.camUnsupported, "err");
     return;
   }
-  detector = new BarcodeDetector({ formats: ["qr_code"] });
+  if ("BarcodeDetector" in window) {
+    try { detector = new BarcodeDetector({ formats: ["qr_code"] }); } catch { detector = null; }
+  }
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: "environment" } },
+      audio: false
+    });
     videoEl.srcObject = stream;
     videoEl.style.display = "block";
     await videoEl.play();
@@ -190,13 +228,28 @@ scanBtn.addEventListener("click", async () => {
   }
 });
 
-stopBtn.addEventListener("click", stopCamera);
+uploadBtn.addEventListener("click", () => qrFileEl.click());
 
-if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => {
-    navigator.serviceWorker.register("./sw.js").catch(() => {});
-  });
-}
+qrFileEl.addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const t = I18N[currentLang];
+  stopCamera();
+  const img = new Image();
+  img.onload = async () => {
+    const raw = decodeWithJsQR(img, img.width, img.height);
+    URL.revokeObjectURL(img.src);
+    qrFileEl.value = "";
+    if (!raw) {
+      setMsg(t.imgNoQr, "err");
+      return;
+    }
+    await sendQrToSupabase(raw);
+  };
+  img.src = URL.createObjectURL(file);
+});
+
+stopBtn.addEventListener("click", stopCamera);
 
 getCardId();
 const savedLang = getCookie(LANG_COOKIE);
