@@ -1,53 +1,243 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>بطاقة الولاء</title>
-<link href="https://fonts.googleapis.com/css2?family=Alexandria:wght@400;600;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>بطاقة الولاء - مطعم نخبة الدرة</title>
+  <style>
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #121016;
+      color: #f6f4f8;
+      display: flex;
+      justify-content: center;
+      padding: 24px;
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      background: #1c1922;
+      border-radius: 20px;
+      padding: 24px;
+      box-sizing: border-box;
+    }
+    h1 { margin: 0 0 16px; font-size: 22px; text-align: center; }
+    .stamps {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 8px;
+      background: #f3ead8;
+      color: #1c1922;
+      padding: 16px 12px;
+      border-radius: 16px;
+      text-align: center;
+      font-weight: 700;
+    }
+    .stamp {
+      border: 2px dashed #b98a3c;
+      border-radius: 12px;
+      padding: 12px 4px;
+      font-size: 13px;
+    }
+    .stamp.done {
+      background: #e5b84b;
+      border-style: solid;
+    }
+    .status {
+      text-align: center;
+      margin: 16px 0 8px;
+      font-size: 16px;
+      font-weight: 700;
+    }
+    .reward-note {
+      text-align: center;
+      color: #e5b84b;
+      margin-bottom: 14px;
+      font-size: 14px;
+    }
+    .error {
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.45);
+      color: #fca5a5;
+      padding: 10px 12px;
+      border-radius: 12px;
+      font-size: 13px;
+      margin-bottom: 14px;
+      display: none;
+      white-space: pre-wrap;
+    }
+    .btn {
+      width: 100%;
+      border: 0;
+      border-radius: 14px;
+      padding: 14px;
+      font-size: 16px;
+      font-weight: 700;
+      background: #e5b84b;
+      color: #18141c;
+      cursor: pointer;
+    }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .hint {
+      margin-top: 12px;
+      font-size: 12px;
+      color: #b8b2c2;
+      text-align: center;
+      line-height: 1.6;
+    }
+  </style>
 </head>
 <body>
-<header><button id="lang" class="ghost">EN</button></header>
-<main>
-  <h1 data-t="title"></h1>
-  <section class="ticket">
-    <div id="slots"></div>
-    <p id="count"></p>
-    <p id="gift"></p>
-  </section>
-  <p id="msg" role="status"></p>
-  <p class="note" data-t="expiryNote"></p>
-  <button id="scan" class="big" data-t="scan"></button>
-  <input type="file" id="file" accept="image/*" hidden>
-  <section id="mock">
-    <p data-t="mockTitle"></p>
-    <label><span data-t="min"></span> <input id="min" type="number" min="0"></label>
-    <div><button data-m="ok" data-t="mOk"></button><button data-m="low" data-t="mLow"></button><button data-m="dup" data-t="mDup"></button></div>
-  </section>
-</main>
+  <div class="card">
+    <h1>اطلب 4 مرات، والخامس علينا</h1>
 
-<div id="camera" class="overlay" hidden>
-  <video id="video" autoplay playsinline webkit-playsinline muted></video>
-  <div class="bar">
-    <button id="gallery" class="ghost" data-t="gallery"></button>
-    <button id="shot" aria-label="capture"></button>
-    <button id="close" class="ghost" data-t="close"></button>
+    <div class="stamps" id="stamps"></div>
+    <div class="status" id="statusText">طلباتك الحالية: 0 من 4</div>
+    <div class="reward-note">الهدية: مفاجأة بعد 4 طلبات مؤهلة</div>
+
+    <div class="error" id="errorBox"></div>
+
+    <input type="file" id="receiptInput" accept="image/*" hidden />
+    <button class="btn" id="uploadBtn" type="button">صوّر / ارفع الفاتورة</button>
+
+    <div class="hint">
+      ملاحظة: صلاحية البطاقة 7 أيام من آخر طلب؛ إذا لم تطلب خلالها يتم تصفير البطاقة تلقائيًا.
+    </div>
   </div>
-</div>
 
-<div id="reward" class="overlay" hidden>
-  <h2 data-t="rTitle"></h2><p data-t="rNote"></p>
-  <p id="value"></p>
-  <strong id="code" dir="ltr"></strong><p id="clock" dir="ltr"></p>
-  <input id="pin" type="password" inputmode="numeric" autocomplete="off">
-  <p id="pinMsg" role="alert"></p>
-  <button id="redeem" class="big" data-t="redeem"></button>
-  <button id="later" class="ghost" data-t="close"></button>
-</div>
-<script src="services.js"></script>
-<script src="app.js"></script>
+  <script>
+    const OCR_ENDPOINT = "https://YOUR_OCR_ENDPOINT_HERE"; // ضع رابط خدمة الـ OCR هنا
+    const STORAGE_KEY = "nokhbat_loyalty_v2";
+    const MAX_ORDERS = 4;
+    const EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
+
+    const stampsEl = document.getElementById("stamps");
+    const statusEl = document.getElementById("statusText");
+    const errorEl = document.getElementById("errorBox");
+    const inputEl = document.getElementById("receiptInput");
+    const btnEl = document.getElementById("uploadBtn");
+
+    function loadState() {
+      try {
+        const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+        if (!raw) return { count: 0, lastOrderAt: null };
+        if (raw.lastOrderAt && Date.now() - raw.lastOrderAt > EXPIRY_MS) {
+          return { count: 0, lastOrderAt: null };
+        }
+        return raw;
+      } catch {
+        return { count: 0, lastOrderAt: null };
+      }
+    }
+
+    function saveState(state) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+
+    function render(state) {
+      stampsEl.innerHTML = "";
+      for (let i = 1; i <= MAX_ORDERS; i++) {
+        const div = document.createElement("div");
+        div.className = "stamp" + (i <= state.count ? " done" : "");
+        div.textContent = i <= state.count ? "✓" : `طلب ${i}`;
+        stampsEl.appendChild(div);
+      }
+      const gift = document.createElement("div");
+      gift.className = "stamp" + (state.count >= MAX_ORDERS ? " done" : "");
+      gift.textContent = "🎁";
+      stampsEl.appendChild(gift);
+
+      statusEl.textContent = `طلباتك الحالية: ${state.count} من ${MAX_ORDERS}`;
+    }
+
+    function showError(msg) {
+      errorEl.textContent = msg;
+      errorEl.style.display = "block";
+    }
+
+    function clearError() {
+      errorEl.textContent = "";
+      errorEl.style.display = "none";
+    }
+
+    // تحويل الصورة وتصغيرها إلى JPEG قياسي لتقليل رفض OCR بسبب الصيغة أو الحجم
+    async function normalizeImageToJpeg(file, maxWidth = 1600) {
+      const bitmap = await createImageBitmap(file);
+      const scale = bitmap.width > maxWidth ? maxWidth / bitmap.width : 1;
+      const width = Math.round(bitmap.width * scale);
+      const height = Math.round(bitmap.height * scale);
+
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(bitmap, 0, 0, width, height);
+
+      return new Promise((resolve, reject) => {
+        canvas.toBlob(
+          (blob) => (blob ? resolve(blob) : reject(new Error("فشل تجهيز الصورة"))),
+          "image/jpeg",
+          0.88
+        );
+      });
+    }
+
+    let state = loadState();
+    render(state);
+
+    btnEl.addEventListener("click", () => {
+      clearError();
+      inputEl.value = "";
+      inputEl.click();
+    });
+
+    inputEl.addEventListener("change", async () => {
+      const file = inputEl.files?.[0];
+      if (!file) return;
+
+      clearError();
+      btnEl.disabled = true;
+      btnEl.textContent = "جاري تجهيز وقراءة الفاتورة...";
+
+      try {
+        const jpegBlob = await normalizeImageToJpeg(file);
+        const formData = new FormData();
+        formData.append("file", jpegBlob, "receipt.jpg"); // غيّر اسم الحقل إذا كان الخادم يتوقع "image"
+
+        const res = await fetch(OCR_ENDPOINT, {
+          method: "POST",
+          body: formData
+        });
+
+        const rawText = await res.text();
+        let data = {};
+        try { data = JSON.parse(rawText); } catch {}
+
+        if (res.status === 422 || data?.error === "UNREADABLE") {
+          showError("تعذّر قراءة الفاتورة (422 UNREADABLE). تأكد من أن الخادم يستقبل حقل الملف بشكل صحيح وأن النص واضح.");
+          return;
+        }
+
+        if (!res.ok) {
+          showError(`فشل التحقق من الفاتورة (HTTP ${res.status}): ${rawText || "خطأ غير معروف"}`);
+          return;
+        }
+
+        state = loadState();
+        state.count = Math.min(MAX_ORDERS, state.count + 1);
+        state.lastOrderAt = Date.now();
+        saveState(state);
+        render(state);
+      } catch (err) {
+        showError(`تعذّر الوصول إلى خدمة القراءة: ${err.message}`);
+      } finally {
+        btnEl.disabled = false;
+        btnEl.textContent = "صوّر / ارفع الفاتورة";
+      }
+    });
+  </script>
 </body>
 </html>
