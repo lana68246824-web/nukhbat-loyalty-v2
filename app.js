@@ -1,0 +1,205 @@
+const VERIFY_ENDPOINT = "https://YOUR_PROJECT_REF.supabase.co/functions/v1/verify-invoice";
+const SUPABASE_ANON_KEY = "YOUR_SUPABASE_ANON_KEY";
+
+const CARD_COOKIE = "nokhbat_card_id";
+const STAMPS_COOKIE = "nokhbat_stamps_cache";
+const LANG_COOKIE = "nokhbat_lang";
+const COOKIE_DAYS = 7;
+
+const I18N = {
+  ar: {
+    dir: "rtl",
+    lang: "ar",
+    toggle: "English",
+    brand: "مطعم نخبة الدرة",
+    title: "اطلب 4 مرات، والخامس علينا",
+    orderLabel: (i) => `طلب ${i}`,
+    status: (c) => `طلباتك الحالية: ${c} من 4`,
+    reward: "الهدية: مفاجأة بعد 4 طلبات مؤهلة",
+    scan: "امسح QR الفاتورة بالكاميرا",
+    stop: "إيقاف الكاميرا",
+    note: "البطاقة بتروح عليك إذا ما طلبت خلال 7 أيام.",
+    camUnsupported: "المتصفح لا يدعم الكاميرا أو قراءة QR مباشرة.",
+    camError: "تعذّر تشغيل الكاميرا: ",
+    rejectDefault: "تعذّر قبول الفاتورة.",
+    stampOk: "تم التحقق من الفاتورة وإضافة الختم."
+  },
+  en: {
+    dir: "ltr",
+    lang: "en",
+    toggle: "عربي",
+    brand: "Nukhbat Aldurrah",
+    title: "Order 4 times, 5th is on us",
+    orderLabel: (i) => `Order ${i}`,
+    status: (c) => `Current orders: ${c} of 4`,
+    reward: "Reward: Surprise after 4 qualifying orders",
+    scan: "Scan invoice QR with camera",
+    stop: "Stop camera",
+    note: "Your card resets if you don't order within 7 days.",
+    camUnsupported: "Browser does not support live camera or QR detection.",
+    camError: "Could not start camera: ",
+    rejectDefault: "Invoice could not be verified.",
+    stampOk: "Invoice verified and stamp added."
+  }
+};
+
+const stampsEl = document.getElementById("stamps");
+const statusEl = document.getElementById("statusText");
+const rewardEl = document.getElementById("rewardText");
+const titleEl = document.getElementById("titleText");
+const brandEl = document.getElementById("brandText");
+const noteEl = document.getElementById("noteText");
+const langBtn = document.getElementById("langBtn");
+const videoEl = document.getElementById("camVideo");
+const msgEl = document.getElementById("msg");
+const scanBtn = document.getElementById("scanBtn");
+const stopBtn = document.getElementById("stopBtn");
+
+let stream = null, rafId = null, detector = null, locking = false;
+let currentStamps = 0;
+let currentLang = "ar";
+
+function setCookie(name, value, days) {
+  const maxAge = days * 24 * 60 * 60;
+  const secure = location.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `${name}=${encodeURIComponent(value)}; Max-Age=${maxAge}; Path=/; SameSite=Lax${secure}`;
+}
+
+function getCookie(name) {
+  const match = document.cookie.match(new RegExp("(?:^|; )" + name + "=([^;]*)"));
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+function getCardId() {
+  let id = getCookie(CARD_COOKIE) || localStorage.getItem(CARD_COOKIE);
+  if (!id) {
+    id = crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + "-" + Math.random().toString(36).slice(2);
+  }
+  setCookie(CARD_COOKIE, id, COOKIE_DAYS);
+  localStorage.setItem(CARD_COOKIE, id);
+  return id;
+}
+
+function applyLang(lang) {
+  currentLang = lang === "en" ? "en" : "ar";
+  const t = I18N[currentLang];
+  document.documentElement.lang = t.lang;
+  document.documentElement.dir = t.dir;
+  langBtn.textContent = t.toggle;
+  brandEl.textContent = t.brand;
+  titleEl.textContent = t.title;
+  rewardEl.textContent = t.reward;
+  scanBtn.textContent = t.scan;
+  stopBtn.textContent = t.stop;
+  noteEl.textContent = t.note;
+  setCookie(LANG_COOKIE, currentLang, COOKIE_DAYS);
+  render(currentStamps);
+}
+
+function setMsg(text, type) {
+  msgEl.textContent = text;
+  msgEl.className = "msg " + type;
+  msgEl.style.display = "block";
+}
+
+function render(count = 0) {
+  currentStamps = Math.max(0, Math.min(4, Number(count) || 0));
+  const t = I18N[currentLang];
+  stampsEl.innerHTML = "";
+  for (let i = 1; i <= 4; i++) {
+    const d = document.createElement("div");
+    d.className = "stamp" + (i <= currentStamps ? " done" : "");
+    d.textContent = i <= currentStamps ? "✓" : t.orderLabel(i);
+    stampsEl.appendChild(d);
+  }
+  const g = document.createElement("div");
+  g.className = "stamp" + (currentStamps >= 4 ? " done" : "");
+  g.textContent = "🎁";
+  stampsEl.appendChild(g);
+  statusEl.textContent = t.status(currentStamps);
+}
+
+function stopCamera() {
+  if (rafId) cancelAnimationFrame(rafId);
+  rafId = null;
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null;
+  videoEl.style.display = "none";
+  locking = false;
+}
+
+async function sendQrToSupabase(qrText) {
+  const t = I18N[currentLang];
+  const res = await fetch(VERIFY_ENDPOINT, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "apikey": SUPABASE_ANON_KEY,
+      "Authorization": `Bearer ${SUPABASE_ANON_KEY}`
+    },
+    body: JSON.stringify({ card_id: getCardId(), qr_text: qrText })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) {
+    setMsg(data.reason || t.rejectDefault, "err");
+    return;
+  }
+  setCookie(STAMPS_COOKIE, String(data.stamps ?? 0), COOKIE_DAYS);
+  render(data.stamps);
+  setMsg(data.message || t.stampOk, "ok");
+}
+
+async function scanLoop() {
+  if (!stream || locking) return;
+  try {
+    if (detector && videoEl.readyState >= 2) {
+      const codes = await detector.detect(videoEl);
+      const raw = codes[0]?.rawValue?.trim();
+      if (raw) {
+        locking = true;
+        stopCamera();
+        await sendQrToSupabase(raw);
+        return;
+      }
+    }
+  } catch {}
+  rafId = requestAnimationFrame(scanLoop);
+}
+
+langBtn.addEventListener("click", () => {
+  applyLang(currentLang === "ar" ? "en" : "ar");
+});
+
+scanBtn.addEventListener("click", async () => {
+  const t = I18N[currentLang];
+  msgEl.style.display = "none";
+  stopCamera();
+  if (!navigator.mediaDevices?.getUserMedia || !("BarcodeDetector" in window)) {
+    setMsg(t.camUnsupported, "err");
+    return;
+  }
+  detector = new BarcodeDetector({ formats: ["qr_code"] });
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+    videoEl.srcObject = stream;
+    videoEl.style.display = "block";
+    await videoEl.play();
+    rafId = requestAnimationFrame(scanLoop);
+  } catch (e) {
+    setMsg(t.camError + e.message, "err");
+  }
+});
+
+stopBtn.addEventListener("click", stopCamera);
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  });
+}
+
+getCardId();
+const savedLang = getCookie(LANG_COOKIE);
+const cachedStamps = Number(getCookie(STAMPS_COOKIE) || 0);
+currentStamps = cachedStamps;
+applyLang(savedLang === "en" ? "en" : "ar");

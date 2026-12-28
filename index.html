@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>بطاقة الولاء - مطعم نخبة الدرة</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="card">
+    <div class="topbar">
+      <div class="brand" id="brandText">مطعم نخبة الدرة</div>
+      <button class="lang-btn" id="langBtn" type="button">English</button>
+    </div>
+
+    <h1 id="titleText">اطلب 4 مرات، والخامس علينا</h1>
+    <div class="stamps" id="stamps"></div>
+    <div class="status" id="statusText">طلباتك الحالية: 0 من 4</div>
+    <div class="reward" id="rewardText">الهدية: مفاجأة بعد 4 طلبات مؤهلة</div>
+
+    <video id="camVideo" playsinline muted></video>
+    <div id="msg" class="msg"></div>
+
+    <button class="btn" id="scanBtn" type="button">امسح QR الفاتورة بالكاميرا</button>
+    <div class="row">
+      <button class="subbtn" id="stopBtn" type="button">إيقاف الكاميرا</button>
+    </div>
+
+    <div class="note" id="noteText">
+      البطاقة بتروح عليك إذا ما طلبت خلال 7 أيام.
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
