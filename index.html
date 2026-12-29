@@ -1,34 +1,62 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>بطاقة الولاء - مطعم نخبة الدرة</title>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0a0a0c" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>بطاقة ولاء — مطعم نخبة الدرة</title>
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
-  <div class="card">
+  <main class="card">
     <div class="topbar">
-      <div class="brand" id="brandText">مطعم نخبة الدرة</div>
-      <button class="lang-btn" id="langBtn" type="button">English</button>
+      <div class="brand">مطعم نخبة الدرة</div>
+      <button id="lang-btn" class="lang-btn" type="button">English</button>
     </div>
 
-    <h1 id="titleText">بطاقت الولاء</h1>
-    <div class="stamps" id="stamps"></div>
-    <div class="status" id="statusText">طلباتك الحالية: 0 من 4</div>
+    <h1 id="title">اطلب 4 مرات، والخامس علينا</h1>
 
-    <video id="camVideo" playsinline muted></video>
-    <div id="msg" class="msg"></div>
-
-    <button class="btn" id="scanBtn" type="button">امسح QR الفاتورة بالكاميرا</button>
-    <div class="row">
-      <button class="subbtn" id="galleryBtn" type="button">إرفاق من المعرض</button>
-      <button class="subbtn" id="stopBtn" type="button">إيقاف الكاميرا</button>
+    <div id="stamps" class="stamps" aria-label="الأختام">
+      <div class="stamp" data-i="0">50</div>
+      <div class="stamp" data-i="1">50</div>
+      <div class="stamp" data-i="2">50</div>
+      <div class="stamp" data-i="3">50</div>
+      <div class="stamp gift" data-i="4">🎁</div>
     </div>
-    <input type="file" id="galleryInput" accept="image/*" hidden />
 
-    <div class="note" id="noteText">
+    <p id="status" class="status">طلباتك الحالية: 0 من 4</p>
+
+    <video id="video" playsinline autoplay muted></video>
+
+    <div id="msg" class="msg" role="alert"></div>
+
+    <div class="actions-wrap">
+      <button id="scan-btn" class="btn" type="button">امسح QR الفاتورة بالكاميرا</button>
+
+      <div class="row">
+        <button id="upload-btn" class="subbtn" type="button">إرفاق من المعرض</button>
+        <button id="stop-btn" class="subbtn" type="button">إيقاف الكاميرا</button>
+      </div>
+
+      <button id="claim-btn" class="claim-btn" type="button" style="display: none;">
+        تسليم للكاشير
+      </button>
+    </div>
+
+    <input id="file-input" type="file" accept="image/*" style="display: none;" />
+
+    <p id="note" class="note">
       ملاحظة: تُحفظ بطاقتك لمدة 7 أيام فقط، وإذا لم يتم تسجيل طلب جديد خلالها يتم بدء بطاقة جديدة من الصفر.
+    </p>
+  </main>
+
+  <div id="confirm-modal" class="modal" style="display: none;">
+    <div class="modal-box">
+      <p id="confirm-text">تأكيد تسليم المكافأة وتصفير البطاقة؟</p>
+      <button id="confirm-yes" class="confirm-btn" type="button">تأكيد</button>
+      <button id="confirm-no" class="cancel-btn" type="button">إلغاء</button>
     </div>
   </div>
 
