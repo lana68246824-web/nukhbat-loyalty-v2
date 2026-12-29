@@ -1,3 +1,5 @@
+import { readBarcodesFromImageData } from "https://cdn.jsdelivr.net/npm/zxing-wasm@2/dist/es/reader/index.js";
+
 const VERIFY_ENDPOINT = "https://slgingliwqtomxyxzose.supabase.co/functions/v1/verify-invoice";
 const SUPABASE_ANON_KEY = "sb_publishable_gra4IEszypj8NfZ0bpRzkA_J1cuIf4i";
 
@@ -17,15 +19,10 @@ const I18N = {
     status: (c) => `طلباتك الحالية: ${c} من 4`,
     reward: "الهدية: مفاجأة بعد 4 طلبات مؤهلة",
     scan: "امسح QR الفاتورة بالكاميرا",
-    upload: "رفع صورة QR",
     stop: "إيقاف الكاميرا",
-    note: "البطاقة بتروح عليك إذا ما طلبت خلال 7 أيام.",
-    camUnsupported: "المتصفح لا يدعم الكاميرا المباشرة، استخدم زر رفع صورة QR.",
+    note: "ملاحظة: تُحفظ بطاقتك لمدة 7 أيام فقط، وإذا لم يتم تسجيل طلب جديد خلالها يتم بدء بطاقة جديدة من الصفر.",
+    camUnsupported: "المتصفح لا يدعم الكاميرا أو قراءة QR مباشرة.",
     camError: "تعذّر تشغيل الكاميرا: ",
-    imgNoQr: "ما قدر يقرأ الكود من الصورة. جرّب تصوير المربع مستقيم بدون انحناء أو قصّه.",
-    imgReadErr: "خطأ أثناء قراءة الصورة: ",
-    imgOpenErr: "تعذّر فتح الصورة المختارة، جرّب صورة ثانية.",
-    checking: "جاري التحقق من الفاتورة...",
     rejectDefault: "تعذّر قبول الفاتورة.",
     stampOk: "تم التحقق من الفاتورة وإضافة الختم."
   },
@@ -39,15 +36,10 @@ const I18N = {
     status: (c) => `Current orders: ${c} of 4`,
     reward: "Reward: Surprise after 4 qualifying orders",
     scan: "Scan invoice QR with camera",
-    upload: "Upload QR image",
     stop: "Stop camera",
-    note: "Your card resets if you don't order within 7 days.",
-    camUnsupported: "Browser does not support live camera, use Upload QR image.",
+    note: "Note: Your card is kept for 7 days only; if no new order is recorded within that time, a new card starts from scratch.",
+    camUnsupported: "Browser does not support live camera or QR detection.",
     camError: "Could not start camera: ",
-    imgNoQr: "Could not decode the QR from the image. Crop flat without curve and retry.",
-    imgReadErr: "Error reading image: ",
-    imgOpenErr: "Could not open selected image, try another one.",
-    checking: "Verifying invoice...",
     rejectDefault: "Invoice could not be verified.",
     stampOk: "Invoice verified and stamp added."
   }
@@ -63,17 +55,12 @@ const langBtn = document.getElementById("langBtn");
 const videoEl = document.getElementById("camVideo");
 const msgEl = document.getElementById("msg");
 const scanBtn = document.getElementById("scanBtn");
-const uploadBtn = document.getElementById("uploadBtn");
-const qrFileEl = document.getElementById("qrFile");
 const stopBtn = document.getElementById("stopBtn");
 
-const canvas = document.createElement("canvas");
-const ctx = canvas.getContext("2d", { willReadFrequently: true });
-const zxingReader = window.ZXing?.BrowserMultiFormatReader
-  ? new window.ZXing.BrowserMultiFormatReader()
-  : (window.ZXing?.BrowserQRCodeReader ? new window.ZXing.BrowserQRCodeReader() : null);
+const frameCanvas = document.createElement("canvas");
+const frameCtx = frameCanvas.getContext("2d", { willReadFrequently: true });
 
-let stream = null, rafId = null, detector = null, locking = false, zxingBusy = false;
+let stream = null, rafId = null, detector = null, locking = false;
 let currentStamps = 0;
 let currentLang = "ar";
 
@@ -89,12 +76,14 @@ function getCookie(name) {
 }
 
 function getCardId() {
-  let id = getCookie(CARD_COOKIE) || localStorage.getItem(CARD_COOKIE);
+  let id = getCookie(CARD_COOKIE);
   if (!id) {
     id = crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + "-" + Math.random().toString(36).slice(2);
+    setCookie(CARD_COOKIE, id, COOKIE_DAYS);
+    setCookie(STAMPS_COOKIE, "0", COOKIE_DAYS);
+  } else {
+    setCookie(CARD_COOKIE, id, COOKIE_DAYS);
   }
-  setCookie(CARD_COOKIE, id, COOKIE_DAYS);
-  localStorage.setItem(CARD_COOKIE, id);
   return id;
 }
 
@@ -108,7 +97,6 @@ function applyLang(lang) {
   titleEl.textContent = t.title;
   rewardEl.textContent = t.reward;
   scanBtn.textContent = t.scan;
-  uploadBtn.textContent = t.upload;
   stopBtn.textContent = t.stop;
   noteEl.textContent = t.note;
   setCookie(LANG_COOKIE, currentLang, COOKIE_DAYS);
@@ -145,98 +133,56 @@ function stopCamera() {
   stream = null;
   videoEl.style.display = "none";
   locking = false;
-  zxingBusy = false;
 }
 
 async function sendQrToSupabase(qrText) {
   const t = I18N[currentLang];
-  setMsg(t.checking, "ok");
+  const res = await fetch(VERIFY_ENDPOINT, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "apikey": SUPABASE_ANON_KEY,
+      "Authorization": `Bearer ${SUPABASE_ANON_KEY}`
+    },
+    body: JSON.stringify({ card_id: getCardId(), qr_text: qrText })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) {
+    setMsg(data.reason || t.rejectDefault, "err");
+    return;
+  }
+  setCookie(CARD_COOKIE, getCardId(), COOKIE_DAYS);
+  setCookie(STAMPS_COOKIE, String(data.stamps ?? 0), COOKIE_DAYS);
+  render(data.stamps);
+  setMsg(data.message || t.stampOk, "ok");
+}
+
+async function detectQrFromVideo() {
+  if (videoEl.readyState < 2 || !frameCtx) return null;
+
+  const vw = videoEl.videoWidth;
+  const vh = videoEl.videoHeight;
+  if (!vw || !vh) return null;
+
+  const scale = Math.min(1, 1280 / Math.max(vw, vh));
+  frameCanvas.width = Math.round(vw * scale);
+  frameCanvas.height = Math.round(vh * scale);
+  frameCtx.drawImage(videoEl, 0, 0, frameCanvas.width, frameCanvas.height);
+
   try {
-    const res = await fetch(VERIFY_ENDPOINT, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "apikey": SUPABASE_ANON_KEY,
-        "Authorization": `Bearer ${SUPABASE_ANON_KEY}`
-      },
-      body: JSON.stringify({ card_id: getCardId(), qr_text: qrText })
+    const imageData = frameCtx.getImageData(0, 0, frameCanvas.width, frameCanvas.height);
+    const results = await readBarcodesFromImageData(imageData, {
+      formats: ["QRCode"],
+      tryHarder: true
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.ok) {
-      setMsg(data.reason || t.rejectDefault, "err");
-      return;
-    }
-    setCookie(STAMPS_COOKIE, String(data.stamps ?? 0), COOKIE_DAYS);
-    render(data.stamps);
-    setMsg(data.message || t.stampOk, "ok");
-  } catch (e) {
-    setMsg(t.rejectDefault + " (" + e.message + ")", "err");
-  }
-}
-
-function drawScaledToCanvas(source, sx, sy, sw, sh, maxDim) {
-  let w = sw, h = sh;
-  if (Math.max(w, h) > maxDim) {
-    const scale = maxDim / Math.max(w, h);
-    w = Math.round(w * scale);
-    h = Math.round(h * scale);
-  }
-  canvas.width = w;
-  canvas.height = h;
-  ctx.drawImage(source, sx, sy, sw, sh, 0, 0, w, h);
-  return { w, h };
-}
-
-function decodeJsQRFromCurrentCanvas() {
-  if (typeof jsQR !== "function") return null;
-  const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  const code = jsQR(imageData.data, canvas.width, canvas.height, { inversionAttempts: "attemptBoth" });
-  return code?.data?.trim() || null;
-}
-
-async function decodeZxingFromCanvas() {
-  if (!zxingReader || !zxingReader.decodeFromCanvas) return null;
-  try {
-    const res = await zxingReader.decodeFromCanvas(canvas);
-    return res?.getText?.()?.trim() || null;
-  } catch {
-    return null;
-  }
-}
-
-async function decodeImageElement(img) {
-  const nw = img.naturalWidth || img.width;
-  const nh = img.naturalHeight || img.height;
-  if (!nw || !nh) return null;
+    const text = results?.[0]?.text?.trim();
+    if (text) return text;
+  } catch {}
 
   if (detector) {
     try {
-      const codes = await detector.detect(img);
-      const raw = codes[0]?.rawValue?.trim();
-      if (raw) return raw;
-    } catch {}
-  }
-
-  const crops = [
-    [0, 0, nw, nh],
-    [nw * 0.1, nh * 0.1, nw * 0.8, nh * 0.8],
-    [nw * 0.2, nh * 0.2, nw * 0.6, nh * 0.6]
-  ];
-
-  for (const [sx, sy, sw, sh] of crops) {
-    for (const dim of [1800, 1200, 900]) {
-      drawScaledToCanvas(img, sx, sy, sw, sh, dim);
-      const jsRaw = decodeJsQRFromCurrentCanvas();
-      if (jsRaw) return jsRaw;
-      const zxRaw = await decodeZxingFromCanvas();
-      if (zxRaw) return zxRaw;
-    }
-  }
-
-  if (zxingReader?.decodeFromImageElement) {
-    try {
-      const res = await zxingReader.decodeFromImageElement(img);
-      const raw = res?.getText?.()?.trim();
+      const codes = await detector.detect(frameCanvas);
+      const raw = codes?.[0]?.rawValue?.trim();
       if (raw) return raw;
     } catch {}
   }
@@ -246,33 +192,12 @@ async function decodeImageElement(img) {
 
 async function scanLoop() {
   if (!stream || locking) return;
-  try {
-    if (videoEl.readyState >= 2) {
-      let raw = null;
-      if (detector) {
-        try {
-          const codes = await detector.detect(videoEl);
-          raw = codes[0]?.rawValue?.trim() || null;
-        } catch {}
-      }
-      if (!raw) {
-        drawScaledToCanvas(videoEl, 0, 0, videoEl.videoWidth, videoEl.videoHeight, 1024);
-        raw = decodeJsQRFromCurrentCanvas();
-      }
-      if (!raw && !zxingBusy) {
-        zxingBusy = true;
-        raw = await decodeZxingFromCanvas();
-        zxingBusy = false;
-      }
-      if (raw) {
-        locking = true;
-        stopCamera();
-        await sendQrToSupabase(raw);
-        return;
-      }
-    }
-  } catch {
-    zxingBusy = false;
+  const raw = await detectQrFromVideo();
+  if (raw) {
+    locking = true;
+    stopCamera();
+    await sendQrToSupabase(raw);
+    return;
   }
   rafId = requestAnimationFrame(scanLoop);
 }
@@ -285,20 +210,19 @@ scanBtn.addEventListener("click", async () => {
   const t = I18N[currentLang];
   msgEl.style.display = "none";
   stopCamera();
+
   if (!navigator.mediaDevices?.getUserMedia) {
     setMsg(t.camUnsupported, "err");
     return;
   }
-  if ("BarcodeDetector" in window) {
-    try { detector = new BarcodeDetector({ formats: ["qr_code"] }); } catch { detector = null; }
+
+  if (!detector && "BarcodeDetector" in window) {
+    detector = new BarcodeDetector({ formats: ["qr_code"] });
   }
+
   try {
     stream = await navigator.mediaDevices.getUserMedia({
-      video: {
-        facingMode: { ideal: "environment" },
-        width: { ideal: 1920 },
-        height: { ideal: 1080 }
-      },
+      video: { facingMode: { ideal: "environment" } },
       audio: false
     });
     videoEl.srcObject = stream;
@@ -310,44 +234,16 @@ scanBtn.addEventListener("click", async () => {
   }
 });
 
-uploadBtn.addEventListener("click", () => qrFileEl.click());
-
-qrFileEl.addEventListener("change", async (e) => {
-  const file = e.target.files?.[0];
-  if (!file) return;
-  const t = I18N[currentLang];
-  stopCamera();
-  setMsg(t.checking, "ok");
-
-  const img = new Image();
-  img.onload = async () => {
-    try {
-      const raw = await decodeImageElement(img);
-      URL.revokeObjectURL(img.src);
-      qrFileEl.value = "";
-      if (!raw) {
-        setMsg(t.imgNoQr, "err");
-        return;
-      }
-      await sendQrToSupabase(raw);
-    } catch (err) {
-      URL.revokeObjectURL(img.src);
-      qrFileEl.value = "";
-      setMsg(t.imgReadErr + err.message, "err");
-    }
-  };
-  img.onerror = () => {
-    URL.revokeObjectURL(img.src);
-    qrFileEl.value = "";
-    setMsg(t.imgOpenErr, "err");
-  };
-  img.src = URL.createObjectURL(file);
-});
-
 stopBtn.addEventListener("click", stopCamera);
 
-getCardId();
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  });
+}
+
+const activeCardId = getCardId();
 const savedLang = getCookie(LANG_COOKIE);
-const cachedStamps = Number(getCookie(STAMPS_COOKIE) || 0);
+const cachedStamps = activeCardId ? Number(getCookie(STAMPS_COOKIE) || 0) : 0;
 currentStamps = cachedStamps;
 applyLang(savedLang === "en" ? "en" : "ar");
