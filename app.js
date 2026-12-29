@@ -4,7 +4,11 @@
   const TABLE_NAME = "loyalty_cards";
 
   const REQUIRED_STAMPS = 4;
+  const MIN_AMOUNT = 50; // الحد الأدنى لقيمة الفاتورة (ريال)
   const EXPIRY_DAYS = 7;
+
+  // اختياري: ضع جزءاً من اسم المنشأة أو الرقم الضريبي لقصر القبول على مطعمك فقط
+  const REQUIRED_SELLER_MATCH = "";
 
   const els = {
     langBtn: document.getElementById("lang-btn"),
@@ -33,7 +37,6 @@
   let stream = null;
   let scanning = false;
   let scanTimer = null;
-  let detector = null;
   let canvas = null;
   let ctx = null;
   let cameraBusy = false;
@@ -59,7 +62,13 @@
       camSoft: "تم فتح المعرض لإرفاق صورة الفاتورة.",
       qrNotFound: "جرّب صورة أوضح أو امسح بالكاميرا.",
       resetOk: "تم تسليم المكافأة وتصفير البطاقة بنجاح.",
-      stampOk: "تم تسجيل الفاتورة وإضافة ختم جديد.",
+      resetNotReady: "البطاقة لم تكتمل بعد.",
+      stampOk: (amt) => `تم تسجيل الفاتورة (${amt} ر.س) وإضافة ختم جديد.`,
+      tooLow: (amt) => `عذراً، مبلغ الفاتورة (${amt} ر.س) أقل من الحد الأدنى (${MIN_AMOUNT} ر.س).`,
+      alreadyUsed: "تم استخدام هذه الفاتورة من قبل.",
+      invalidQr: "الرمز ليس فاتورة إلكترونية صالحة.",
+      sellerMismatch: "هذه الفاتورة لا تتبع المنشأة.",
+      syncErr: "تعذر التحقق من الفاتورة الآن. حاول مرة أخرى.",
     },
     en: {
       dir: "ltr",
@@ -78,7 +87,13 @@
       camSoft: "Gallery opened to attach the receipt photo.",
       qrNotFound: "Try a clearer photo or camera scan.",
       resetOk: "Reward redeemed and card reset.",
-      stampOk: "Receipt recorded and stamp added.",
+      resetNotReady: "Card is not completed yet.",
+      stampOk: (amt) => `Receipt (${amt} SAR) recorded and stamp added.`,
+      tooLow: (amt) => `Sorry, receipt total (${amt} SAR) is below the minimum (${MIN_AMOUNT} SAR).`,
+      alreadyUsed: "This receipt has already been used.",
+      invalidQr: "This QR is not a valid e-invoice.",
+      sellerMismatch: "This receipt does not match the store.",
+      syncErr: "Could not verify receipt right now. Try again.",
     },
     ur: {
       dir: "rtl",
@@ -97,7 +112,13 @@
       camSoft: "بل کی تصویر کے لیے گیلری کھولی گئی ہے۔",
       qrNotFound: "زیادہ واضح تصویر آزمائیں یا کیمرے سے اسکین کریں۔",
       resetOk: "انعام مکمل اور کارڈ ری سیٹ ہو گیا۔",
-      stampOk: "بل ریکارڈ ہو گیا اور اسٹیمپ شامل ہو گئی۔",
+      resetNotReady: "کارڈ ابھی مکمل نہیں ہوا۔",
+      stampOk: (amt) => `بل (${amt} ریال) ریکارڈ ہو گیا اور اسٹیمپ شامل ہو گئی۔`,
+      tooLow: (amt) => `معذرت، بل کی رقم (${amt} ریال) کم از کم حد (${MIN_AMOUNT} ریال) سے کم ہے۔`,
+      alreadyUsed: "یہ بل پہلے ہی استعمال ہو چکا ہے۔",
+      invalidQr: "یہ درست ای-انوائس QR نہیں ہے۔",
+      sellerMismatch: "یہ بل اس ریسٹورنٹ کا نہیں ہے۔",
+      syncErr: "ابھی بل کی تصدیق نہیں ہو سکی۔ دوبارہ کوشش کریں۔",
     },
   };
 
@@ -114,6 +135,50 @@
   }
 
   const cardId = getCardId();
+
+  async function sha256Hex(text) {
+    const buf = new TextEncoder().encode(text.trim());
+    const hash = await crypto.subtle.digest("SHA-256", buf);
+    return Array.from(new Uint8Array(hash))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+  }
+
+  function parseZatcaTlv(raw) {
+    try {
+      const cleaned = raw.trim();
+      const binStr = atob(cleaned);
+      const bytes = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+
+      const decoder = new TextDecoder("utf-8");
+      const tags = {};
+      let offset = 0;
+
+      while (offset + 2 <= bytes.length) {
+        const tag = bytes[offset];
+        const len = bytes[offset + 1];
+        offset += 2;
+        if (offset + len > bytes.length) break;
+        tags[tag] = decoder.decode(bytes.slice(offset, offset + len)).trim();
+        offset += len;
+      }
+
+      if (!tags[1] || !tags[2] || !tags[4]) return null;
+      const total = parseFloat(String(tags[4]).replace(/[^0-9.]/g, ""));
+      if (!Number.isFinite(total)) return null;
+
+      return {
+        seller: tags[1],
+        vatNumber: tags[2],
+        timestamp: tags[3] || "",
+        total,
+        vat: tags[5] || "",
+      };
+    } catch {
+      return null;
+    }
+  }
 
   function showMsg(text, type = "ok") {
     if (!els.msg) return;
@@ -233,7 +298,9 @@
       const diffDays = (Date.now() - lastUpdate) / (1000 * 60 * 60 * 24);
 
       if (diffDays > EXPIRY_DAYS) {
-        await resetCardInSupabase();
+        stampsCount = 0;
+        saveLocalState(0);
+        renderStamps();
         return;
       }
 
@@ -245,42 +312,29 @@
     }
   }
 
-  async function saveStampsToSupabase(nextCount) {
-    saveLocalState(nextCount);
-    if (!supabaseClient) return;
-    try {
-      await supabaseClient.from(TABLE_NAME).upsert(
-        {
-          card_id: cardId,
-          stamps: nextCount,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "card_id" }
-      );
-    } catch {
-      // تجاهل بصمت
+  async function claimRewardServerSide() {
+    if (!supabaseClient) {
+      showMsg(i18n[lang].syncErr, "err");
+      return;
     }
-  }
 
-  async function resetCardInSupabase() {
-    const now = new Date().toISOString();
-    stampsCount = 0;
-    saveLocalState(0, now);
-    renderStamps();
-
-    if (!supabaseClient) return;
     try {
-      await supabaseClient.from(TABLE_NAME).upsert(
-        {
-          card_id: cardId,
-          stamps: 0,
-          redeemed_at: now,
-          updated_at: now,
-        },
-        { onConflict: "card_id" }
-      );
+      const { data, error } = await supabaseClient.rpc("claim_loyalty_reward", {
+        p_card_id: cardId,
+        p_required_stamps: REQUIRED_STAMPS,
+      });
+
+      if (error || !data || data.ok !== true) {
+        showMsg(i18n[lang].resetNotReady, "err");
+        return;
+      }
+
+      stampsCount = 0;
+      saveLocalState(0, new Date().toISOString());
+      renderStamps();
+      showMsg(i18n[lang].resetOk, "ok");
     } catch {
-      // تجاهل بصمت
+      showMsg(i18n[lang].syncErr, "err");
     }
   }
 
@@ -317,35 +371,49 @@
     }
   }
 
-  function decodeWithJsQR(source, srcW, srcH, maxSide = 640) {
-    if (typeof window.jsQR !== "function" || srcW <= 0 || srcH <= 0) return null;
+  function decodeVideoFrame(video) {
+    if (typeof window.jsQR !== "function") return null;
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    if (vw <= 0 || vh <= 0) return null;
+
     ensureCanvas();
-    const scale = Math.min(1, maxSide / Math.max(srcW, srcH));
-    const w = Math.max(1, Math.round(srcW * scale));
-    const h = Math.max(1, Math.round(srcH * scale));
-    canvas.width = w;
-    canvas.height = h;
-    ctx.drawImage(source, 0, 0, w, h);
-    const imgData = ctx.getImageData(0, 0, w, h);
-    const result = window.jsQR(imgData.data, w, h, {
+    const size = Math.min(vw, vh);
+    const sx = Math.floor((vw - size) / 2);
+    const sy = Math.floor((vh - size) / 2);
+
+    canvas.width = size;
+    canvas.height = size;
+    ctx.drawImage(video, sx, sy, size, size, 0, 0, size, size);
+
+    const imgData = ctx.getImageData(0, 0, size, size);
+    const result = window.jsQR(imgData.data, size, size, {
       inversionAttempts: "attemptBoth",
     });
     return result && result.data ? result.data : null;
   }
 
-  async function decodeFromImageSource(source, width, height, maxSide = 640) {
-    if ("BarcodeDetector" in window) {
-      try {
-        if (!detector) detector = new BarcodeDetector({ formats: ["qr_code"] });
-        const codes = await detector.detect(source);
-        if (codes && codes.length > 0 && codes[0].rawValue) {
-          return codes[0].rawValue;
-        }
-      } catch {
-        // الانتقال إلى jsQR
-      }
-    }
-    return decodeWithJsQR(source, width, height, maxSide);
+  function decodeUploadedImage(img) {
+    if (typeof window.jsQR !== "function") return null;
+    const iw = img.naturalWidth || img.width;
+    const ih = img.naturalHeight || img.height;
+    if (iw <= 0 || ih <= 0) return null;
+
+    ensureCanvas();
+    const maxSide = 1280;
+    const scale = Math.min(1, maxSide / Math.max(iw, ih));
+    const w = Math.max(1, Math.round(iw * scale));
+    const h = Math.max(1, Math.round(ih * scale));
+
+    canvas.width = w;
+    canvas.height = h;
+    ctx.drawImage(img, 0, 0, w, h);
+
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const result = window.jsQR(imgData.data, w, h, {
+      inversionAttempts: "attemptBoth",
+    });
+    return result && result.data ? result.data : null;
   }
 
   async function handleQrValue(rawValue) {
@@ -355,27 +423,84 @@
     lastDecodedAt = now;
 
     stopCamera();
-    const nextCount = Math.min(REQUIRED_STAMPS, stampsCount + 1);
-    stampsCount = nextCount;
-    renderStamps();
-    await saveStampsToSupabase(nextCount);
-    showMsg(i18n[lang].stampOk, "ok");
+
+    const cleaned = rawValue.trim();
+    const invoice = parseZatcaTlv(cleaned);
+
+    if (!invoice) {
+      showMsg(i18n[lang].invalidQr, "err");
+      return;
+    }
+
+    if (REQUIRED_SELLER_MATCH) {
+      const needle = REQUIRED_SELLER_MATCH.toLowerCase();
+      const hay = `${invoice.seller} ${invoice.vatNumber}`.toLowerCase();
+      if (!hay.includes(needle)) {
+        showMsg(i18n[lang].sellerMismatch, "err");
+        return;
+      }
+    }
+
+    if (invoice.total < MIN_AMOUNT) {
+      showMsg(i18n[lang].tooLow(invoice.total.toFixed(2)), "err");
+      return;
+    }
+
+    if (!supabaseClient) {
+      showMsg(i18n[lang].syncErr, "err");
+      return;
+    }
+
+    const invoiceHash = await sha256Hex(cleaned);
+
+    try {
+      const { data, error } = await supabaseClient.rpc("redeem_invoice_stamp", {
+        p_card_id: cardId,
+        p_invoice_hash: invoiceHash,
+        p_amount: invoice.total,
+        p_min_amount: MIN_AMOUNT,
+        p_required_stamps: REQUIRED_STAMPS,
+        p_expiry_days: EXPIRY_DAYS,
+      });
+
+      if (error || !data) {
+        showMsg(i18n[lang].syncErr, "err");
+        return;
+      }
+
+      if (data.reason === "duplicate") {
+        showMsg(i18n[lang].alreadyUsed, "err");
+        return;
+      }
+
+      if (data.reason === "low_amount") {
+        showMsg(i18n[lang].tooLow(invoice.total.toFixed(2)), "err");
+        return;
+      }
+
+      if (data.ok !== true) {
+        showMsg(i18n[lang].syncErr, "err");
+        return;
+      }
+
+      stampsCount = Math.min(REQUIRED_STAMPS, Number(data.stamps || stampsCount + 1));
+      saveLocalState(stampsCount);
+      renderStamps();
+      showMsg(i18n[lang].stampOk(invoice.total.toFixed(2)), "ok");
+    } catch {
+      showMsg(i18n[lang].syncErr, "err");
+    }
   }
 
   function scheduleNextScan() {
     if (!scanning) return;
-    scanTimer = setTimeout(async () => {
+    scanTimer = setTimeout(() => {
       if (!scanning || !els.video) return;
       try {
         if (els.video.readyState >= 2) {
-          const code = await decodeFromImageSource(
-            els.video,
-            els.video.videoWidth,
-            els.video.videoHeight,
-            512
-          );
+          const code = decodeVideoFrame(els.video);
           if (code) {
-            await handleQrValue(code);
+            handleQrValue(code);
             return;
           }
         }
@@ -383,13 +508,20 @@
         // تجاهل بصمت
       }
       scheduleNextScan();
-    }, 180);
+    }, 150);
   }
 
   async function tryGetStream(facing) {
     const candidates = [
+      {
+        video: {
+          facingMode: { ideal: facing },
+          width: { ideal: 1280 },
+          height: { ideal: 1280 },
+        },
+        audio: false,
+      },
       { video: { facingMode: { ideal: facing } }, audio: false },
-      { video: { facingMode: facing }, audio: false },
       { video: true, audio: false },
     ];
 
@@ -498,7 +630,7 @@
           img.src = url;
         });
 
-        const code = await decodeFromImageSource(img, img.width || 1, img.height || 1, 1024);
+        const code = decodeUploadedImage(img);
         URL.revokeObjectURL(url);
 
         if (!code) {
@@ -530,8 +662,7 @@
   if (els.confirmYes) {
     els.confirmYes.addEventListener("click", async () => {
       if (els.confirmModal) els.confirmModal.style.display = "none";
-      await resetCardInSupabase();
-      showMsg(i18n[lang].resetOk, "ok");
+      await claimRewardServerSide();
     });
   }
 
