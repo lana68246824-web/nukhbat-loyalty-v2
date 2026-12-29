@@ -1,38 +1,39 @@
+* {
+  box-sizing: border-box;
+}
+
 body {
   margin: 0;
-  font-family: system-ui, -apple-system, sans-serif;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   background-color: #121016;
   background-image:
-    linear-gradient(rgba(18, 16, 22, 0.55), rgba(18, 16, 22, 0.55)),
+    linear-gradient(rgba(18, 16, 22, 0.45), rgba(18, 16, 22, 0.45)),
     url("./1798543383168.jpeg");
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
-  background-attachment: fixed;
+  background-attachment: scroll;
   color: #f6f4f8;
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  min-height: 100vh;
-  padding: 44px 16px 24px;
-  box-sizing: border-box;
+  min-height: 100dvh;
+  padding: 78px 14px 48px;
+  -webkit-text-size-adjust: 100%;
 }
 
-/* بطاقة سوداء عريضة جداً، نحيفة، ومرفوعة لفوق */
 .card {
   width: 100%;
-  max-width: 1120px;
-  min-height: 155px;
-  margin-top: 4px;
+  max-width: 780px;
+  margin-top: 12px;
   background: #0a0a0c;
-  border: 1px solid rgba(229, 184, 75, 0.25);
-  border-radius: 18px;
-  padding: 12px 24px;
-  box-sizing: border-box;
+  border: 1px solid rgba(229, 184, 75, 0.28);
+  border-radius: 22px;
+  padding: 18px 20px 22px;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: 8px;
+  gap: 12px;
 }
 
 .topbar {
@@ -43,7 +44,7 @@ body {
 }
 
 .brand {
-  font-size: 12px;
+  font-size: 13px;
   color: #e5b84b;
   font-weight: 700;
 }
@@ -52,35 +53,36 @@ body {
   border: 1px solid #3b3547;
   background: #17171c;
   color: #f6f4f8;
-  border-radius: 9px;
-  padding: 4px 10px;
-  font-size: 11px;
+  border-radius: 10px;
+  padding: 6px 12px;
+  font-size: 12px;
   font-weight: 700;
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 h1 {
   margin: 0;
-  font-size: 16px;
+  font-size: 19px;
   text-align: center;
-  line-height: 1.2;
+  line-height: 1.3;
 }
 
-/* الأختام الـ 5 جنب بعض في سطر واحد */
 .stamps {
   display: flex;
   flex-direction: row;
   flex-wrap: nowrap;
   justify-content: center;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
   overflow-x: auto;
-  padding: 2px 0;
+  padding: 4px 2px;
+  -webkit-overflow-scrolling: touch;
 }
 
 .stamp {
-  width: 46px;
-  height: 46px;
+  width: 54px;
+  height: 54px;
   border-radius: 50%;
   border: 2px dashed #b98a3c;
   background: #15151a;
@@ -88,9 +90,8 @@ h1 {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
-  box-sizing: border-box;
   flex-shrink: 0;
 }
 
@@ -102,29 +103,33 @@ h1 {
 }
 
 .stamp.gift {
-  font-size: 18px;
+  font-size: 21px;
 }
 
 .status {
   text-align: center;
   margin: 0;
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 700;
 }
 
 video {
   width: 100%;
-  max-height: 150px;
-  border-radius: 10px;
+  max-width: 260px;
+  aspect-ratio: 1 / 1;
+  height: auto;
+  max-height: none;
+  border-radius: 14px;
   background: #000;
   display: none;
+  margin: 2px auto 6px;
   object-fit: cover;
 }
 
 .msg {
-  padding: 7px 10px;
-  border-radius: 10px;
-  font-size: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 13px;
   display: none;
   white-space: pre-wrap;
 }
@@ -143,82 +148,140 @@ video {
 
 .actions-wrap {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .btn {
-  flex: 1.6;
+  width: 100%;
   border: 0;
-  border-radius: 11px;
-  padding: 9px 14px;
-  font-size: 13px;
-  font-weight: 700;
+  border-radius: 14px;
+  padding: 13px 16px;
+  font-size: 15px;
+  font-weight: 800;
   background: #e5b84b;
   color: #18141c;
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 .row {
   display: flex;
   gap: 8px;
-  margin-top: 0;
-  flex: 1;
 }
 
 .subbtn {
   flex: 1;
   border: 1px solid #3b3547;
-  background: transparent;
+  background: #141419;
   color: #d6d0e0;
-  border-radius: 11px;
-  padding: 8px 10px;
-  font-size: 11px;
+  border-radius: 12px;
+  padding: 11px 10px;
+  font-size: 12px;
+  font-weight: 600;
   cursor: pointer;
-  white-space: nowrap;
+  touch-action: manipulation;
+}
+
+.claim-btn {
+  width: 100%;
+  background: #facc15;
+  color: #0a0a0c;
+  border: 0;
+  border-radius: 14px;
+  padding: 13px 16px;
+  font-size: 15px;
+  font-weight: 900;
+  cursor: pointer;
+  touch-action: manipulation;
 }
 
 .note {
   margin: 0;
-  font-size: 10px;
+  font-size: 11px;
   color: #9f98ad;
   text-align: center;
-  line-height: 1.25;
+  line-height: 1.5;
 }
 
-@media (max-width: 720px) {
+.modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.82);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 16px;
+  z-index: 999;
+}
+
+.modal-box {
+  background: #0a0a0c;
+  border: 1px solid #facc15;
+  padding: 20px;
+  border-radius: 16px;
+  text-align: center;
+  width: 100%;
+  max-width: 320px;
+  color: #f6f4f8;
+}
+
+.modal-box p {
+  margin: 0 0 14px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.confirm-btn {
+  background: #facc15;
+  color: #0a0a0c;
+  border: 0;
+  padding: 10px 22px;
+  border-radius: 10px;
+  font-weight: 800;
+  margin: 0 4px;
+  cursor: pointer;
+}
+
+.cancel-btn {
+  background: transparent;
+  color: #f6f4f8;
+  border: 1px solid #4a4458;
+  padding: 10px 18px;
+  border-radius: 10px;
+  margin: 0 4px;
+  cursor: pointer;
+}
+
+@media (max-width: 600px) {
   body {
-    padding: 8px 10px 18px;
+    padding: 64px 12px 44px;
   }
 
   .card {
-    max-width: 100%;
-    min-height: auto;
-    margin-top: 0;
-    padding: 10px 12px;
-    gap: 6px;
+    padding: 16px 14px 20px;
+    border-radius: 20px;
   }
 
-  .actions-wrap {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .btn {
-    width: 100%;
+  h1 {
+    font-size: 17px;
   }
 
   .stamps {
-    gap: 6px;
+    gap: 7px;
   }
 
   .stamp {
-    width: 42px;
-    height: 42px;
-    font-size: 12px;
+    width: 48px;
+    height: 48px;
+    font-size: 13px;
   }
 
   .stamp.gift {
-    font-size: 16px;
+    font-size: 18px;
+  }
+
+  video {
+    max-width: 230px;
   }
 }
