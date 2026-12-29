@@ -5,8 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>بطاقة الولاء - مطعم نخبة الدرة</title>
   <link rel="stylesheet" href="./style.css" />
-  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
-  <script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"></script>
 </head>
 <body>
   <div class="card">
@@ -25,16 +23,14 @@
 
     <button class="btn" id="scanBtn" type="button">امسح QR الفاتورة بالكاميرا</button>
     <div class="row">
-      <button class="subbtn" id="uploadBtn" type="button">رفع صورة QR</button>
       <button class="subbtn" id="stopBtn" type="button">إيقاف الكاميرا</button>
     </div>
-    <input type="file" id="qrFile" accept="image/*" style="display:none" />
 
     <div class="note" id="noteText">
-      البطاقة بتروح عليك إذا ما طلبت خلال 7 أيام.
+      ملاحظة: تُحفظ بطاقتك لمدة 7 أيام فقط، وإذا لم يتم تسجيل طلب جديد خلالها يتم بدء بطاقة جديدة من الصفر.
     </div>
   </div>
 
-  <script src="./app.js"></script>
+  <script type="module" src="./app.js"></script>
 </body>
 </html>
