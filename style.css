@@ -18,11 +18,12 @@ body {
   box-sizing: border-box;
 }
 
-/* الكرت صار بالعرض (مستطيل أفقي) */
+/* البطاقة سوداء وبالعرض */
 .card {
   width: 100%;
   max-width: 780px;
-  background: #0f4d5c;
+  background: #0a0a0c;
+  border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 20px;
   padding: 22px 26px;
   box-sizing: border-box;
@@ -44,7 +45,7 @@ body {
 
 .lang-btn {
   border: 1px solid #3b3547;
-  background: #262230;
+  background: #17171c;
   color: #f6f4f8;
   border-radius: 10px;
   padding: 6px 12px;
@@ -59,27 +60,30 @@ h1 {
   text-align: center;
 }
 
-/* الدوائر الـ 5 موزعة أفقيًا بعرض الكرت */
+/* الخمسة جنب بعض في سطر واحد */
 .stamps {
   display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
   justify-content: center;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 16px;
+  gap: 12px;
   margin-bottom: 14px;
+  overflow-x: auto;
+  padding-bottom: 4px;
 }
 
 .stamp {
-  width: 62px;
-  height: 62px;
+  width: 60px;
+  height: 60px;
   border-radius: 50%;
   border: 2px dashed #b98a3c;
-  background: #262230;
+  background: #15151a;
   color: #f6f4f8;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 700;
   box-sizing: border-box;
   flex-shrink: 0;
@@ -93,7 +97,7 @@ h1 {
 }
 
 .stamp.gift {
-  font-size: 24px;
+  font-size: 22px;
 }
 
 .status {
@@ -174,16 +178,20 @@ video {
 @media (max-width: 600px) {
   .card {
     max-width: 100%;
-    padding: 18px;
+    padding: 16px;
   }
 
   .stamps {
-    gap: 10px;
+    gap: 8px;
   }
 
   .stamp {
-    width: 52px;
-    height: 52px;
-    font-size: 14px;
+    width: 48px;
+    height: 48px;
+    font-size: 13px;
+  }
+
+  .stamp.gift {
+    font-size: 18px;
   }
 }
