@@ -1,14 +1,20 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-// ضع بيانات مشروعك في Supabase هنا
-const SUPABASE_URL = "YOUR_SUPABASE_URL";
-const SUPABASE_ANON_KEY = "YOUR_SUPABASE_ANON_KEY";
+const SUPABASE_URL = "https://slgingliwqtomxyxzose.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_gra4itszypj8NfZ0bpRzkA_J1cuI_";
 const TABLE_NAME = "loyalty_cards";
 
 const REQUIRED_STAMPS = 4;
 const EXPIRY_DAYS = 7;
 
-const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const hasSupabaseConfig =
+  SUPABASE_URL.startsWith("https://") &&
+  SUPABASE_ANON_KEY.length > 20 &&
+  !SUPABASE_ANON_KEY.endsWith("_");
+
+const supabase = hasSupabaseConfig
+  ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+  : null;
 
 const els = {
   langBtn: document.getElementById("lang-btn"),
@@ -35,6 +41,8 @@ let stream = null;
 let scanning = false;
 let rafId = null;
 let detector = null;
+let canvas = null;
+let ctx = null;
 
 const i18n = {
   ar: {
@@ -51,6 +59,7 @@ const i18n = {
     no: "إلغاء",
     note: "ملاحظة: تُحفظ بطاقتك لمدة 7 أيام فقط، وإذا لم يتم تسجيل طلب جديد خلالها يتم بدء بطاقة جديدة من الصفر.",
     camErr: "تعذر فتح الكاميرا. تأكد من فتح الرابط عبر HTTPS ومنح الإذن.",
+    qrNotFound: "لم يتم العثور على QR واضح في الصورة. جرّب صورة أوضح أو امسح بالكاميرا.",
     resetOk: "تم تسليم المكافأة وتصفير البطاقة بنجاح.",
     stampOk: "تم تسجيل الفاتورة وإضافة ختم جديد.",
   },
@@ -68,6 +77,7 @@ const i18n = {
     no: "Cancel",
     note: "Note: Your card is kept for 7 days only; no new order resets it to zero.",
     camErr: "Unable to open camera. Use HTTPS and allow camera permission.",
+    qrNotFound: "No clear QR found in the image. Try a sharper photo or camera scan.",
     resetOk: "Reward redeemed and card reset.",
     stampOk: "Receipt recorded and stamp added.",
   },
@@ -76,7 +86,9 @@ const i18n = {
 function getCardId() {
   let id = localStorage.getItem("loyalty_card_id");
   if (!id) {
-    id = crypto.randomUUID ? crypto.randomUUID() : `card_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    id = crypto.randomUUID
+      ? crypto.randomUUID()
+      : `card_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     localStorage.setItem("loyalty_card_id", id);
   }
   return id;
@@ -127,7 +139,40 @@ function renderStamps() {
   els.claimBtn.style.display = stampsCount >= REQUIRED_STAMPS ? "block" : "none";
 }
 
+function saveLocalState(count, redeemedAt = null) {
+  localStorage.setItem(
+    `loyalty_state_${cardId}`,
+    JSON.stringify({
+      stamps: count,
+      updated_at: new Date().toISOString(),
+      redeemed_at: redeemedAt,
+    })
+  );
+}
+
+function loadLocalState() {
+  try {
+    const raw = localStorage.getItem(`loyalty_state_${cardId}`);
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw);
+    const lastUpdate = parsed.updated_at ? new Date(parsed.updated_at).getTime() : Date.now();
+    const diffDays = (Date.now() - lastUpdate) / (1000 * 60 * 60 * 24);
+    if (diffDays > EXPIRY_DAYS) {
+      saveLocalState(0);
+      return 0;
+    }
+    return Math.min(REQUIRED_STAMPS, Number(parsed.stamps || 0));
+  } catch {
+    return 0;
+  }
+}
+
 async function loadCardFromSupabase() {
+  stampsCount = loadLocalState();
+  renderStamps();
+
+  if (!supabase) return;
+
   try {
     const { data, error } = await supabase
       .from(TABLE_NAME)
@@ -135,11 +180,7 @@ async function loadCardFromSupabase() {
       .eq("card_id", cardId)
       .maybeSingle();
 
-    if (error || !data) {
-      stampsCount = 0;
-      renderStamps();
-      return;
-    }
+    if (error || !data) return;
 
     const lastUpdate = data.updated_at ? new Date(data.updated_at).getTime() : Date.now();
     const diffDays = (Date.now() - lastUpdate) / (1000 * 60 * 60 * 24);
@@ -150,13 +191,17 @@ async function loadCardFromSupabase() {
     }
 
     stampsCount = Math.min(REQUIRED_STAMPS, Number(data.stamps || 0));
+    saveLocalState(stampsCount);
     renderStamps();
   } catch {
-    renderStamps();
+    // الإبقاء على الحالة المحلية عند انقطاع الشبكة
   }
 }
 
 async function saveStampsToSupabase(nextCount) {
+  saveLocalState(nextCount);
+  if (!supabase) return;
+
   await supabase.from(TABLE_NAME).upsert(
     {
       card_id: cardId,
@@ -168,14 +213,19 @@ async function saveStampsToSupabase(nextCount) {
 }
 
 async function resetCardInSupabase() {
+  const now = new Date().toISOString();
   stampsCount = 0;
+  saveLocalState(0, now);
   renderStamps();
+
+  if (!supabase) return;
+
   await supabase.from(TABLE_NAME).upsert(
     {
       card_id: cardId,
       stamps: 0,
-      redeemed_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
+      redeemed_at: now,
+      updated_at: now,
     },
     { onConflict: "card_id" }
   );
@@ -184,11 +234,47 @@ async function resetCardInSupabase() {
 function stopCamera() {
   scanning = false;
   if (rafId) cancelAnimationFrame(rafId);
+  rafId = null;
   if (stream) {
     stream.getTracks().forEach((track) => track.stop());
     stream = null;
   }
   els.video.style.display = "none";
+}
+
+function ensureCanvas() {
+  if (!canvas) {
+    canvas = document.createElement("canvas");
+    ctx = canvas.getContext("2d", { willReadFrequently: true });
+  }
+}
+
+async function decodeFromImageSource(source, width, height) {
+  if ("BarcodeDetector" in window) {
+    try {
+      if (!detector) detector = new BarcodeDetector({ formats: ["qr_code"] });
+      const codes = await detector.detect(source);
+      if (codes && codes.length > 0 && codes[0].rawValue) {
+        return codes[0].rawValue;
+      }
+    } catch {
+      // الانتقال إلى jsQR
+    }
+  }
+
+  if (typeof window.jsQR === "function" && width > 0 && height > 0) {
+    ensureCanvas();
+    canvas.width = width;
+    canvas.height = height;
+    ctx.drawImage(source, 0, 0, width, height);
+    const imgData = ctx.getImageData(0, 0, width, height);
+    const result = window.jsQR(imgData.data, width, height, {
+      inversionAttempts: "attemptBoth",
+    });
+    if (result && result.data) return result.data;
+  }
+
+  return null;
 }
 
 async function handleQrValue(rawValue) {
@@ -202,12 +288,14 @@ async function handleQrValue(rawValue) {
 }
 
 async function scanLoop() {
-  if (!scanning || !detector) return;
+  if (!scanning) return;
   try {
     if (els.video.readyState === els.video.HAVE_ENOUGH_DATA) {
-      const codes = await detector.detect(els.video);
-      if (codes && codes.length > 0 && codes[0].rawValue) {
-        await handleQrValue(codes[0].rawValue);
+      const vw = els.video.videoWidth;
+      const vh = els.video.videoHeight;
+      const code = await decodeFromImageSource(els.video, vw, vh);
+      if (code) {
+        await handleQrValue(code);
         return;
       }
     }
@@ -228,11 +316,7 @@ async function startCamera() {
 
   try {
     stream = await navigator.mediaDevices.getUserMedia({
-      video: {
-        facingMode: { ideal: "environment" },
-        width: { ideal: 640 },
-        height: { ideal: 640 },
-      },
+      video: { facingMode: { ideal: "environment" } },
       audio: false,
     });
 
@@ -242,14 +326,12 @@ async function startCamera() {
     els.video.style.display = "block";
     await els.video.play();
 
-    if ("BarcodeDetector" in window) {
-      detector = new BarcodeDetector({ formats: ["qr_code"] });
-      scanning = true;
-      scanLoop();
-    }
-  } catch {
+    scanning = true;
+    scanLoop();
+  } catch (err) {
     stopCamera();
-    showMsg(i18n[lang].camErr, "err");
+    const reason = err?.name ? `${err.name}: ${err.message || ""}` : "";
+    showMsg(`${i18n[lang].camErr}${reason ? `\n(${reason})` : ""}`, "err");
   }
 }
 
@@ -262,21 +344,40 @@ els.langBtn.addEventListener("click", () => {
 els.scanBtn.addEventListener("click", startCamera);
 els.stopBtn.addEventListener("click", stopCamera);
 
-els.uploadBtn.addEventListener("click", () => els.fileInput.click());
+els.uploadBtn.addEventListener("click", () => {
+  hideMsg();
+  els.fileInput.click();
+});
+
 els.fileInput.addEventListener("change", async (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
+
   try {
-    if ("BarcodeDetector" in window) {
-      const bitmap = await createImageBitmap(file);
-      const imgDetector = new BarcodeDetector({ formats: ["qr_code"] });
-      const codes = await imgDetector.detect(bitmap);
-      if (codes?.length) {
-        await handleQrValue(codes[0].rawValue);
-        return;
-      }
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = reject;
+      img.src = url;
+    });
+
+    const maxSide = 1024;
+    const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+    const w = Math.max(1, Math.round((img.width || 1) * scale));
+    const h = Math.max(1, Math.round((img.height || 1) * scale));
+
+    const code = await decodeFromImageSource(img, w, h);
+    URL.revokeObjectURL(url);
+
+    if (!code) {
+      showMsg(i18n[lang].qrNotFound, "err");
+      return;
     }
-    await handleQrValue(file.name);
+
+    await handleQrValue(code);
+  } catch {
+    showMsg(i18n[lang].qrNotFound, "err");
   } finally {
     els.fileInput.value = "";
   }
