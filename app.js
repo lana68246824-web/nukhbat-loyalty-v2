@@ -4,11 +4,14 @@
   const TABLE_NAME = "loyalty_cards";
 
   const REQUIRED_STAMPS = 4;
-  const MIN_AMOUNT = 50; // يُستخدم فقط إذا كان الباركود يحتوي مبلغاً واضحاً
+  const MIN_AMOUNT = 50;
   const EXPIRY_DAYS = 7;
 
-  // لو تبي تقفلها على بادئة معينة في الباركود النصي مثل "NOKHBA-" اكتبها هنا، وإلا اتركها فارغة
-  const REQUIRED_PREFIX = "";
+  // حط هنا كلمة/رابط لازم يكون موجود في QR المطعم (مثال: "nokhbat" أو "INV-"). اتركه فارغاً لو تبي تختبر أي QR حالياً.
+  const ALLOWED_QR_CONTAINS = "";
+
+  // خلّه true فقط لو تبي البطاقة تشتغل محلياً بدون Supabase (ينصح بـ false مع RPC)
+  const ALLOW_OFFLINE_STAMP = false;
 
   const els = {
     langBtn: document.getElementById("lang-btn"),
@@ -37,6 +40,7 @@
   let stream = null;
   let scanning = false;
   let scanTimer = null;
+  let detector = null;
   let canvas = null;
   let ctx = null;
   let cameraBusy = false;
@@ -60,13 +64,13 @@
       no: "إلغاء",
       note: "ملاحظة: تُحفظ بطاقتك لمدة 7 أيام فقط، وإذا لم يتم تسجيل طلب جديد خلالها يتم بدء بطاقة جديدة من الصفر.",
       camSoft: "تم فتح المعرض لإرفاق صورة الفاتورة.",
-      qrNotFound: "جرّب صورة أوضح أو امسح بالكاميرا.",
+      qrNotFound: "ما قدر يلتقط الرمز من الصورة. قرّب الكيو آر أو خذ لقطة أوضح.",
       resetOk: "تم تسليم المكافأة وتصفير البطاقة بنجاح.",
       resetNotReady: "البطاقة لم تكتمل بعد.",
       stampOk: "تم تسجيل الفاتورة وإضافة ختم جديد.",
       tooLow: (amt) => `عذراً، مبلغ الفاتورة (${amt}) أقل من الحد الأدنى (${MIN_AMOUNT}).`,
       alreadyUsed: "تم استخدام هذه الفاتورة من قبل.",
-      invalidCode: "الرمز غير مطابق للفاتورة.",
+      invalidCode: "هذا الرمز لا يخص الفاتورة.",
       syncErr: "تعذر التحقق من الفاتورة الآن. حاول مرة أخرى.",
     },
     en: {
@@ -84,13 +88,13 @@
       no: "Cancel",
       note: "Note: Your card is kept for 7 days only; no new order resets it to zero.",
       camSoft: "Gallery opened to attach the receipt photo.",
-      qrNotFound: "Try a clearer photo or camera scan.",
+      qrNotFound: "Could not read QR from image. Try a clearer crop.",
       resetOk: "Reward redeemed and card reset.",
       resetNotReady: "Card is not completed yet.",
       stampOk: "Receipt recorded and stamp added.",
       tooLow: (amt) => `Sorry, amount (${amt}) is below the minimum (${MIN_AMOUNT}).`,
       alreadyUsed: "This receipt has already been used.",
-      invalidCode: "Code does not match receipt format.",
+      invalidCode: "This QR does not match the receipt.",
       syncErr: "Could not verify receipt right now. Try again.",
     },
     ur: {
@@ -108,13 +112,13 @@
       no: "منسوخ",
       note: "نوٹ: آپ کا کارڈ صرف 7 دن محفوظ رہتا ہے؛ نیا آرڈر نہ ہو تو صفر سے شروع ہوتا ہے۔",
       camSoft: "بل کی تصویر کے لیے گیلری کھولی گئی ہے۔",
-      qrNotFound: "زیادہ واضح تصویر آزمائیں یا کیمرے سے اسکین کریں۔",
+      qrNotFound: "تصویر سے QR نہیں پڑھا جا سکا۔ واضح تصویر لیں۔",
       resetOk: "انعام مکمل اور کارڈ ری سیٹ ہو گیا۔",
       resetNotReady: "کارڈ ابھی مکمل نہیں ہوا۔",
       stampOk: "بل ریکارڈ ہو گیا اور اسٹیمپ شامل ہو گئی۔",
       tooLow: (amt) => `معذرت، رقم (${amt}) کم از کم حد (${MIN_AMOUNT}) سے کم ہے۔`,
       alreadyUsed: "یہ بل پہلے ہی استعمال ہو چکا ہے۔",
-      invalidCode: "کوڈ بل کے فارمیٹ سے مطابقت نہیں رکھتا۔",
+      invalidCode: "یہ QR بل کا نہیں ہے۔",
       syncErr: "ابھی بل کی تصدیق نہیں ہو سکی۔ دوبارہ کوشش کریں۔",
     },
   };
@@ -141,7 +145,6 @@
       .join("");
   }
 
-  // يستخرج مبلغاً فقط إذا كان الباركود يحتوي صراحةً على amt= أو total= أو sar=
   function extractExplicitAmount(raw) {
     const m = raw.match(/(?:amt|total|amount|sar)\s*[:=]\s*([0-9]+(?:\.[0-9]+)?)/i);
     if (!m) return null;
@@ -283,6 +286,10 @@
 
   async function claimRewardServerSide() {
     if (!supabaseClient) {
+      if (!ALLOW_OFFLINE_STAMP) {
+        showMsg(i18n[lang].syncErr, "err");
+        return;
+      }
       stampsCount = 0;
       saveLocalState(0, new Date().toISOString());
       renderStamps();
@@ -343,49 +350,75 @@
     }
   }
 
-  function decodeVideoFrame(video) {
-    if (typeof window.jsQR !== "function") return null;
+  async function tryBarcodeDetector(source) {
+    if (!("BarcodeDetector" in window)) return null;
+    try {
+      if (!detector) detector = new BarcodeDetector({ formats: ["qr_code"] });
+      const codes = await detector.detect(source);
+      if (codes && codes.length > 0 && codes[0].rawValue) {
+        return String(codes[0].rawValue).trim();
+      }
+    } catch {
+      // تجاهل
+    }
+    return null;
+  }
+
+  function tryJsQrScaled(source, srcW, srcH, maxSide) {
+    if (typeof window.jsQR !== "function" || srcW <= 0 || srcH <= 0) return null;
+    ensureCanvas();
+    const scale = Math.min(1, maxSide / Math.max(srcW, srcH));
+    const w = Math.max(1, Math.round(srcW * scale));
+    const h = Math.max(1, Math.round(srcH * scale));
+    canvas.width = w;
+    canvas.height = h;
+    ctx.drawImage(source, 0, 0, w, h);
+
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const res = window.jsQR(imgData.data, w, h, {
+      inversionAttempts: "attemptBoth",
+    });
+    return res && res.data ? String(res.data).trim() : null;
+  }
+
+  async function decodeVideoFrame(video) {
     const vw = video.videoWidth;
     const vh = video.videoHeight;
     if (vw <= 0 || vh <= 0) return null;
+
+    const nativeCode = await tryBarcodeDetector(video);
+    if (nativeCode) return nativeCode;
 
     ensureCanvas();
     const size = Math.min(vw, vh);
     const sx = Math.floor((vw - size) / 2);
     const sy = Math.floor((vh - size) / 2);
+    const target = Math.min(size, 720);
 
-    canvas.width = size;
-    canvas.height = size;
-    ctx.drawImage(video, sx, sy, size, size, 0, 0, size, size);
+    canvas.width = target;
+    canvas.height = target;
+    ctx.drawImage(video, sx, sy, size, size, 0, 0, target, target);
 
-    const imgData = ctx.getImageData(0, 0, size, size);
-    const result = window.jsQR(imgData.data, size, size, {
+    const imgData = ctx.getImageData(0, 0, target, target);
+    const res = window.jsQR(imgData.data, target, target, {
       inversionAttempts: "attemptBoth",
     });
-    return result && result.data ? result.data : null;
+    return res && res.data ? String(res.data).trim() : null;
   }
 
-  function decodeUploadedImage(img) {
-    if (typeof window.jsQR !== "function") return null;
+  async function decodeUploadedImage(img) {
     const iw = img.naturalWidth || img.width;
     const ih = img.naturalHeight || img.height;
     if (iw <= 0 || ih <= 0) return null;
 
-    ensureCanvas();
-    const maxSide = 1280;
-    const scale = Math.min(1, maxSide / Math.max(iw, ih));
-    const w = Math.max(1, Math.round(iw * scale));
-    const h = Math.max(1, Math.round(ih * scale));
+    const nativeCode = await tryBarcodeDetector(img);
+    if (nativeCode) return nativeCode;
 
-    canvas.width = w;
-    canvas.height = h;
-    ctx.drawImage(img, 0, 0, w, h);
-
-    const imgData = ctx.getImageData(0, 0, w, h);
-    const result = window.jsQR(imgData.data, w, h, {
-      inversionAttempts: "attemptBoth",
-    });
-    return result && result.data ? result.data : null;
+    for (const maxSide of [1600, 1024, 640]) {
+      const code = tryJsQrScaled(img, iw, ih, maxSide);
+      if (code) return code;
+    }
+    return null;
   }
 
   async function handleQrValue(rawValue) {
@@ -395,12 +428,13 @@
     lastDecodedAt = now;
 
     stopCamera();
+    const cleaned = String(rawValue).trim();
 
-    const cleaned = rawValue.trim();
-
-    if (REQUIRED_PREFIX && !cleaned.startsWith(REQUIRED_PREFIX)) {
-      showMsg(i18n[lang].invalidCode, "err");
-      return;
+    if (ALLOWED_QR_CONTAINS) {
+      if (!cleaned.toLowerCase().includes(ALLOWED_QR_CONTAINS.toLowerCase())) {
+        showMsg(i18n[lang].invalidCode, "err");
+        return;
+      }
     }
 
     const explicitAmount = extractExplicitAmount(cleaned);
@@ -412,6 +446,10 @@
     const invoiceHash = await sha256Hex(cleaned);
 
     if (!supabaseClient) {
+      if (!ALLOW_OFFLINE_STAMP) {
+        showMsg(i18n[lang].syncErr, "err");
+        return;
+      }
       const nextCount = Math.min(REQUIRED_STAMPS, stampsCount + 1);
       stampsCount = nextCount;
       saveLocalState(nextCount);
@@ -461,13 +499,13 @@
 
   function scheduleNextScan() {
     if (!scanning) return;
-    scanTimer = setTimeout(() => {
+    scanTimer = setTimeout(async () => {
       if (!scanning || !els.video) return;
       try {
         if (els.video.readyState >= 2) {
-          const code = decodeVideoFrame(els.video);
+          const code = await decodeVideoFrame(els.video);
           if (code) {
-            handleQrValue(code);
+            await handleQrValue(code);
             return;
           }
         }
@@ -475,7 +513,7 @@
         // تجاهل بصمت
       }
       scheduleNextScan();
-    }, 150);
+    }, 180);
   }
 
   async function tryGetStream(facing) {
@@ -497,7 +535,7 @@
         const s = await navigator.mediaDevices.getUserMedia(constraints);
         if (s) return s;
       } catch {
-        // تجربة البديل التالي بصمت
+        // تجاهل
       }
     }
     return null;
@@ -543,7 +581,7 @@
     try {
       await els.video.play();
     } catch {
-      // تجاهل بصمت
+      // تجاهل
     }
 
     scanning = true;
@@ -597,7 +635,7 @@
           img.src = url;
         });
 
-        const code = decodeUploadedImage(img);
+        const code = await decodeUploadedImage(img);
         URL.revokeObjectURL(url);
 
         if (!code) {
