@@ -4,11 +4,11 @@
   const TABLE_NAME = "loyalty_cards";
 
   const REQUIRED_STAMPS = 4;
-  const MIN_AMOUNT = 50; // الحد الأدنى لقيمة الفاتورة (ريال)
+  const MIN_AMOUNT = 50; // يُستخدم فقط إذا كان الباركود يحتوي مبلغاً واضحاً
   const EXPIRY_DAYS = 7;
 
-  // اختياري: ضع جزءاً من اسم المنشأة أو الرقم الضريبي لقصر القبول على مطعمك فقط
-  const REQUIRED_SELLER_MATCH = "";
+  // لو تبي تقفلها على بادئة معينة في الباركود النصي مثل "NOKHBA-" اكتبها هنا، وإلا اتركها فارغة
+  const REQUIRED_PREFIX = "";
 
   const els = {
     langBtn: document.getElementById("lang-btn"),
@@ -63,11 +63,10 @@
       qrNotFound: "جرّب صورة أوضح أو امسح بالكاميرا.",
       resetOk: "تم تسليم المكافأة وتصفير البطاقة بنجاح.",
       resetNotReady: "البطاقة لم تكتمل بعد.",
-      stampOk: (amt) => `تم تسجيل الفاتورة (${amt} ر.س) وإضافة ختم جديد.`,
-      tooLow: (amt) => `عذراً، مبلغ الفاتورة (${amt} ر.س) أقل من الحد الأدنى (${MIN_AMOUNT} ر.س).`,
+      stampOk: "تم تسجيل الفاتورة وإضافة ختم جديد.",
+      tooLow: (amt) => `عذراً، مبلغ الفاتورة (${amt}) أقل من الحد الأدنى (${MIN_AMOUNT}).`,
       alreadyUsed: "تم استخدام هذه الفاتورة من قبل.",
-      invalidQr: "الرمز ليس فاتورة إلكترونية صالحة.",
-      sellerMismatch: "هذه الفاتورة لا تتبع المنشأة.",
+      invalidCode: "الرمز غير مطابق للفاتورة.",
       syncErr: "تعذر التحقق من الفاتورة الآن. حاول مرة أخرى.",
     },
     en: {
@@ -88,11 +87,10 @@
       qrNotFound: "Try a clearer photo or camera scan.",
       resetOk: "Reward redeemed and card reset.",
       resetNotReady: "Card is not completed yet.",
-      stampOk: (amt) => `Receipt (${amt} SAR) recorded and stamp added.`,
-      tooLow: (amt) => `Sorry, receipt total (${amt} SAR) is below the minimum (${MIN_AMOUNT} SAR).`,
+      stampOk: "Receipt recorded and stamp added.",
+      tooLow: (amt) => `Sorry, amount (${amt}) is below the minimum (${MIN_AMOUNT}).`,
       alreadyUsed: "This receipt has already been used.",
-      invalidQr: "This QR is not a valid e-invoice.",
-      sellerMismatch: "This receipt does not match the store.",
+      invalidCode: "Code does not match receipt format.",
       syncErr: "Could not verify receipt right now. Try again.",
     },
     ur: {
@@ -113,11 +111,10 @@
       qrNotFound: "زیادہ واضح تصویر آزمائیں یا کیمرے سے اسکین کریں۔",
       resetOk: "انعام مکمل اور کارڈ ری سیٹ ہو گیا۔",
       resetNotReady: "کارڈ ابھی مکمل نہیں ہوا۔",
-      stampOk: (amt) => `بل (${amt} ریال) ریکارڈ ہو گیا اور اسٹیمپ شامل ہو گئی۔`,
-      tooLow: (amt) => `معذرت، بل کی رقم (${amt} ریال) کم از کم حد (${MIN_AMOUNT} ریال) سے کم ہے۔`,
+      stampOk: "بل ریکارڈ ہو گیا اور اسٹیمپ شامل ہو گئی۔",
+      tooLow: (amt) => `معذرت، رقم (${amt}) کم از کم حد (${MIN_AMOUNT}) سے کم ہے۔`,
       alreadyUsed: "یہ بل پہلے ہی استعمال ہو چکا ہے۔",
-      invalidQr: "یہ درست ای-انوائس QR نہیں ہے۔",
-      sellerMismatch: "یہ بل اس ریسٹورنٹ کا نہیں ہے۔",
+      invalidCode: "کوڈ بل کے فارمیٹ سے مطابقت نہیں رکھتا۔",
       syncErr: "ابھی بل کی تصدیق نہیں ہو سکی۔ دوبارہ کوشش کریں۔",
     },
   };
@@ -144,40 +141,12 @@
       .join("");
   }
 
-  function parseZatcaTlv(raw) {
-    try {
-      const cleaned = raw.trim();
-      const binStr = atob(cleaned);
-      const bytes = new Uint8Array(binStr.length);
-      for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
-
-      const decoder = new TextDecoder("utf-8");
-      const tags = {};
-      let offset = 0;
-
-      while (offset + 2 <= bytes.length) {
-        const tag = bytes[offset];
-        const len = bytes[offset + 1];
-        offset += 2;
-        if (offset + len > bytes.length) break;
-        tags[tag] = decoder.decode(bytes.slice(offset, offset + len)).trim();
-        offset += len;
-      }
-
-      if (!tags[1] || !tags[2] || !tags[4]) return null;
-      const total = parseFloat(String(tags[4]).replace(/[^0-9.]/g, ""));
-      if (!Number.isFinite(total)) return null;
-
-      return {
-        seller: tags[1],
-        vatNumber: tags[2],
-        timestamp: tags[3] || "",
-        total,
-        vat: tags[5] || "",
-      };
-    } catch {
-      return null;
-    }
+  // يستخرج مبلغاً فقط إذا كان الباركود يحتوي صراحةً على amt= أو total= أو sar=
+  function extractExplicitAmount(raw) {
+    const m = raw.match(/(?:amt|total|amount|sar)\s*[:=]\s*([0-9]+(?:\.[0-9]+)?)/i);
+    if (!m) return null;
+    const num = parseFloat(m[1]);
+    return Number.isFinite(num) ? num : null;
   }
 
   function showMsg(text, type = "ok") {
@@ -314,7 +283,10 @@
 
   async function claimRewardServerSide() {
     if (!supabaseClient) {
-      showMsg(i18n[lang].syncErr, "err");
+      stampsCount = 0;
+      saveLocalState(0, new Date().toISOString());
+      renderStamps();
+      showMsg(i18n[lang].resetOk, "ok");
       return;
     }
 
@@ -425,39 +397,34 @@
     stopCamera();
 
     const cleaned = rawValue.trim();
-    const invoice = parseZatcaTlv(cleaned);
 
-    if (!invoice) {
-      showMsg(i18n[lang].invalidQr, "err");
+    if (REQUIRED_PREFIX && !cleaned.startsWith(REQUIRED_PREFIX)) {
+      showMsg(i18n[lang].invalidCode, "err");
       return;
     }
 
-    if (REQUIRED_SELLER_MATCH) {
-      const needle = REQUIRED_SELLER_MATCH.toLowerCase();
-      const hay = `${invoice.seller} ${invoice.vatNumber}`.toLowerCase();
-      if (!hay.includes(needle)) {
-        showMsg(i18n[lang].sellerMismatch, "err");
-        return;
-      }
-    }
-
-    if (invoice.total < MIN_AMOUNT) {
-      showMsg(i18n[lang].tooLow(invoice.total.toFixed(2)), "err");
-      return;
-    }
-
-    if (!supabaseClient) {
-      showMsg(i18n[lang].syncErr, "err");
+    const explicitAmount = extractExplicitAmount(cleaned);
+    if (explicitAmount !== null && explicitAmount < MIN_AMOUNT) {
+      showMsg(i18n[lang].tooLow(explicitAmount), "err");
       return;
     }
 
     const invoiceHash = await sha256Hex(cleaned);
 
+    if (!supabaseClient) {
+      const nextCount = Math.min(REQUIRED_STAMPS, stampsCount + 1);
+      stampsCount = nextCount;
+      saveLocalState(nextCount);
+      renderStamps();
+      showMsg(i18n[lang].stampOk, "ok");
+      return;
+    }
+
     try {
       const { data, error } = await supabaseClient.rpc("redeem_invoice_stamp", {
         p_card_id: cardId,
         p_invoice_hash: invoiceHash,
-        p_amount: invoice.total,
+        p_amount: explicitAmount ?? MIN_AMOUNT,
         p_min_amount: MIN_AMOUNT,
         p_required_stamps: REQUIRED_STAMPS,
         p_expiry_days: EXPIRY_DAYS,
@@ -474,7 +441,7 @@
       }
 
       if (data.reason === "low_amount") {
-        showMsg(i18n[lang].tooLow(invoice.total.toFixed(2)), "err");
+        showMsg(i18n[lang].tooLow(explicitAmount ?? 0), "err");
         return;
       }
 
@@ -486,7 +453,7 @@
       stampsCount = Math.min(REQUIRED_STAMPS, Number(data.stamps || stampsCount + 1));
       saveLocalState(stampsCount);
       renderStamps();
-      showMsg(i18n[lang].stampOk(invoice.total.toFixed(2)), "ok");
+      showMsg(i18n[lang].stampOk, "ok");
     } catch {
       showMsg(i18n[lang].syncErr, "err");
     }
